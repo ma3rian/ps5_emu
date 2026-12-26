@@ -130,7 +130,7 @@ void _start(void) {
     sceKernelDebugOutText(0, "Controls: Left/Right Arrows or A/D or D-Pad = Move | Space/Cross = Launch/Reset\n");
 
     int vo = sceVideoOutOpen(0, 0, 0, 0);
-    void *addrs[2] = { fb[0], fb[1] };
+    void *addrs[2]; addrs[0] = (void *)fb[0]; addrs[1] = (void *)fb[1];
     sceVideoOutRegisterBuffers(vo, 0, addrs, 2, 0);
 
     scePadInit();
