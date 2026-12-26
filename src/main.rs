@@ -225,8 +225,8 @@ fn run_graphical_title_picker(
     let mut frames_shown: u32 = 0;
     let mut editing_profile: Option<String> = None;
     let mut focus_dots = false;
-    let mut scroll_offset: usize = 0;
-    let mut last_edge_scroll = std::time::Instant::now();
+    let mut scroll_pos: f32 = 0.0;
+    let mut edge_vel: f32 = 0.0;
 
     loop {
         for event in event_pump.poll_iter() {
@@ -345,7 +345,7 @@ fn run_graphical_title_picker(
                     ..
                 } => {
                     selected = if selected == 0 { paths.len() - 1 } else { selected - 1 };
-                    if selected < scroll_offset { scroll_offset = selected; } else if selected >= scroll_offset + 5 { scroll_offset = selected.saturating_sub(4); }
+                    let max_s = ((paths.len().saturating_sub(4)) as f32 * 184.0).max(0.0); scroll_pos = ((selected.saturating_sub(1)) as f32 * 184.0).clamp(0.0, max_s);
                 }
                 Event::KeyDown {
                     keycode: Some(Keycode::Right | Keycode::D),
@@ -356,7 +356,7 @@ fn run_graphical_title_picker(
                     ..
                 } => {
                     selected = (selected + 1) % paths.len();
-                    if selected < scroll_offset { scroll_offset = selected; } else if selected >= scroll_offset + 5 { scroll_offset = selected.saturating_sub(4); }
+                    let max_s = ((paths.len().saturating_sub(4)) as f32 * 184.0).max(0.0); scroll_pos = ((selected.saturating_sub(1)) as f32 * 184.0).clamp(0.0, max_s);
                 }
                 Event::KeyDown {
                     keycode: Some(Keycode::Delete | Keycode::Backspace),
@@ -528,24 +528,19 @@ fn run_graphical_title_picker(
                         focus_dots = false;
                     } else if my >= btn_y && my <= btn_y + 46.0 && mx >= 68.0 + btn_w + 18.0 && mx <= 68.0 + btn_w + 72.0 {
                         focus_dots = true;
-                    } else if my >= 104.0 && my <= 320.0 && mx < 58.0 {
-                        if scroll_offset > 0 && last_edge_scroll.elapsed().as_millis() >= 180 {
-                            scroll_offset -= 1;
-                            selected = selected.min(scroll_offset + 4);
-                            last_edge_scroll = std::time::Instant::now();
-                        }
-                    } else if my >= 104.0 && my <= 320.0 && mx > sw - 58.0 {
-                        if scroll_offset + 5 < paths.len() && last_edge_scroll.elapsed().as_millis() >= 180 {
-                            scroll_offset += 1;
-                            selected = selected.max(scroll_offset);
-                            last_edge_scroll = std::time::Instant::now();
-                        }
-                    } else if my >= 104.0 && my <= 320.0 && mx >= 64.0 && mx <= sw - 58.0 {
-                        let slot = ((mx - 64.0) / 184.0).floor() as usize;
-                        let target_idx = scroll_offset + slot;
-                        if target_idx < paths.len() && slot < 6 && target_idx != selected {
-                            selected = target_idx;
-                            focus_dots = false;
+                    } else if my >= 104.0 && my <= 320.0 && mx < 64.0 {
+                        edge_vel = -14.0 * ((64.0 - mx) / 64.0).clamp(0.25, 1.0);
+                    } else if my >= 104.0 && my <= 320.0 && mx > sw - 64.0 {
+                        edge_vel = 14.0 * ((mx - (sw - 64.0)) / 64.0).clamp(0.25, 1.0);
+                    } else {
+                        edge_vel = 0.0;
+                        if my >= 104.0 && my <= 320.0 && mx >= 64.0 && mx <= sw - 64.0 {
+                            let world_x = mx - 64.0 + scroll_pos;
+                            let target_idx = (world_x / 184.0).floor() as usize;
+                            if target_idx < paths.len() && target_idx != selected {
+                                selected = target_idx;
+                                focus_dots = false;
+                            }
                         }
                     }
                 }
@@ -598,10 +593,14 @@ fn run_graphical_title_picker(
                             record_recent_title(&paths[selected]);
                             return Some(paths[selected].clone());
                         }
+                    } else if y >= 160.0 && y <= 245.0 && x <= 56.0 && scroll_pos > 1.0 {
+                        scroll_pos = (scroll_pos - 184.0).max(0.0);
+                    } else if y >= 160.0 && y <= 245.0 && x >= 1224.0 {
+                        let max_s = ((paths.len().saturating_sub(4)) as f32 * 184.0).max(0.0);
+                        scroll_pos = (scroll_pos + 184.0).min(max_s);
                     } else if y >= 100.0 && y <= 330.0 && x >= 64.0 {
-                        let start_idx = scroll_offset;
-                        let mut cur_x = 64.0f32;
-                        for idx in start_idx..paths.len().min(start_idx + 6) {
+                        let mut cur_x = 64.0f32 - scroll_pos;
+                        for idx in 0..paths.len() {
                             let size = if idx == selected { 216.0 } else { 152.0 };
                             if x >= cur_x && x <= cur_x + size {
                                 if idx == selected {
@@ -640,7 +639,11 @@ fn run_graphical_title_picker(
             }
         }
 
-        hle::video_out::render_launcher_frame(&items, selected, scroll_offset, focus_dots);
+        if edge_vel.abs() > 0.01 {
+            let max_s = ((paths.len().saturating_sub(4)) as f32 * 184.0).max(0.0);
+            scroll_pos = (scroll_pos + edge_vel).clamp(0.0, max_s);
+        }
+        hle::video_out::render_launcher_frame(&items, selected, scroll_pos, focus_dots);
         frames_shown = frames_shown.saturating_add(1);
         thread::sleep(Duration::from_millis(16));
     }

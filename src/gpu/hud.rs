@@ -119,7 +119,7 @@ pub fn build_launcher_ui_vertices(
     _raw_h: f32,
     items: &[(String, String)],
     selected_idx: usize,
-    scroll_offset: usize,
+    scroll_pos: f32,
     focus_dots: bool,
 ) -> Vec<f32> {
     let screen_w = 1280.0f32;
@@ -179,27 +179,33 @@ pub fn build_launcher_ui_vertices(
     let sel_size = 216.0;
     let norm_size = 152.0;
     let gap = 22.0;
-    let start_idx = scroll_offset;
-
-    let mut cur_x = base_x;
-    for (idx, (title, meta)) in items.iter().enumerate().skip(start_idx).take(6) {
+    let stride = 184.0f32;
+    let mut cur_x = base_x - scroll_pos;
+    for (idx, (title, meta)) in items.iter().enumerate() {
         let is_sel = idx == selected_idx;
         let size = if is_sel { sel_size } else { norm_size };
         let ty = if is_sel { base_y } else { base_y + 18.0 };
 
-        if cur_x + size > screen_w - 32.0 {
-            break;
+        if cur_x + size >= 0.0 && cur_x <= screen_w {
+            if is_sel {
+                push_rect(&mut verts, screen_w, screen_h, cur_x - 8.0, ty - 8.0, size + 16.0, size + 16.0, [0.22, 0.68, 1.0, 0.45]);
+                push_rect(&mut verts, screen_w, screen_h, cur_x - 4.0, ty - 4.0, size + 8.0, size + 8.0, [0.96, 0.98, 1.0, 1.0]);
+            } else {
+                push_rect(&mut verts, screen_w, screen_h, cur_x - 2.0, ty - 2.0, size + 4.0, size + 4.0, [0.22, 0.34, 0.54, 0.70]);
+            }
+            draw_hd_tile_artwork(&mut verts, screen_w, screen_h, cur_x, ty, size, title, meta, is_sel);
         }
-
-        if is_sel {
-            push_rect(&mut verts, screen_w, screen_h, cur_x - 8.0, ty - 8.0, size + 16.0, size + 16.0, [0.22, 0.68, 1.0, 0.45]);
-            push_rect(&mut verts, screen_w, screen_h, cur_x - 4.0, ty - 4.0, size + 8.0, size + 8.0, [0.96, 0.98, 1.0, 1.0]);
-        } else {
-            push_rect(&mut verts, screen_w, screen_h, cur_x - 2.0, ty - 2.0, size + 4.0, size + 4.0, [0.22, 0.34, 0.54, 0.70]);
-        }
-
-        draw_hd_tile_artwork(&mut verts, screen_w, screen_h, cur_x, ty, size, title, meta, is_sel);
         cur_x += size + gap;
+    }
+
+    let max_scroll = ((items.len().saturating_sub(4)) as f32 * stride).max(0.0);
+    if scroll_pos > 1.0 {
+        push_rect(&mut verts, screen_w, screen_h, 12.0, 168.0, 38.0, 68.0, [0.06, 0.14, 0.28, 0.92]);
+        draw_ps5_text(&mut verts, screen_w, screen_h, 22.0, 192.0, 2.2, "<", [0.45, 0.88, 1.0, 1.0]);
+    }
+    if scroll_pos < max_scroll - 1.0 {
+        push_rect(&mut verts, screen_w, screen_h, screen_w - 50.0, 168.0, 38.0, 68.0, [0.06, 0.14, 0.28, 0.92]);
+        draw_ps5_text(&mut verts, screen_w, screen_h, screen_w - 38.0, 192.0, 2.2, ">", [0.45, 0.88, 1.0, 1.0]);
     }
 
     if let Some((sel_title, sel_meta)) = items.get(selected_idx) {
@@ -456,6 +462,7 @@ fn glyph_ps5_8x8(c: char) -> [u8; 8] {
         ')' => [0x30, 0x08, 0x04, 0x04, 0x04, 0x08, 0x30, 0x00],
         '[' => [0x38, 0x20, 0x20, 0x20, 0x20, 0x20, 0x38, 0x00],
         ']' => [0x1C, 0x04, 0x04, 0x04, 0x04, 0x04, 0x1C, 0x00],
+        '<' => [0x08, 0x10, 0x20, 0x40, 0x20, 0x10, 0x08, 0x00],
         '>' => [0x20, 0x10, 0x08, 0x04, 0x08, 0x10, 0x20, 0x00],
         '|' => [0x18, 0x18, 0x18, 0x18, 0x18, 0x18, 0x18, 0x00],
         '_' => [0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x7E, 0x00],
