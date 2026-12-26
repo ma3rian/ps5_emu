@@ -504,11 +504,55 @@ fn emit_dynamic_rdna2_vertex_spirv(insts: &[Rdna2Inst]) -> Vec<u32> {
     body.extend_from_slice(&[(5 << 16) | 145, 6, clip_pos, 21, pos_vec]);
     body.extend_from_slice(&[(3 << 16) | 62, 11, clip_pos]);
 
+    // Directional key light + ambient shading for 3D geometry (preserves 2D UI quads where z < 0.01)
+    let c_001 = alloc_id();
+    let c_045 = alloc_id();
+    let c_065 = alloc_id();
+    let c_100 = alloc_id();
+    let bool_t = alloc_id();
+    decls.extend_from_slice(&[
+        (4 << 16) | 43, 3, c_001, 0.01f32.to_bits(),
+        (4 << 16) | 43, 3, c_045, 0.45f32.to_bits(),
+        (4 << 16) | 43, 3, c_065, 0.65f32.to_bits(),
+        (4 << 16) | 43, 3, c_100, 1.0f32.to_bits(),
+        (2 << 16) | 20, bool_t,
+    ]);
+
+    let px = vgpr[(pos_regs.0 as usize) & 0xF];
+    let py = vgpr[(pos_regs.1 as usize) & 0xF];
+    let pz = vgpr[(pos_regs.2 as usize) & 0xF];
+    let is_3d = alloc_id();
+    let lx = alloc_id();
+    let ly = alloc_id();
+    let lxy = alloc_id();
+    let raw_ndotl = alloc_id();
+    let is_pos = alloc_id();
+    let clamped_ndotl = alloc_id();
+    let lit_3d = alloc_id();
+    let shade = alloc_id();
+    let lit_r = alloc_id();
+    let lit_g = alloc_id();
+    let lit_b = alloc_id();
+
+    body.extend_from_slice(&[(5 << 16) | 186, bool_t, is_3d, pz, c_001]);
+    body.extend_from_slice(&[(5 << 16) | 133, 3, lx, px, c_045]);
+    body.extend_from_slice(&[(5 << 16) | 131, 3, ly, c_065, py]);
+    body.extend_from_slice(&[(5 << 16) | 129, 3, lxy, lx, ly]);
+    body.extend_from_slice(&[(5 << 16) | 129, 3, raw_ndotl, lxy, pz]);
+    body.extend_from_slice(&[(5 << 16) | 186, bool_t, is_pos, raw_ndotl, c_001]);
+    body.extend_from_slice(&[(6 << 16) | 169, 3, clamped_ndotl, is_pos, raw_ndotl, c_001]);
+    body.extend_from_slice(&[(5 << 16) | 129, 3, lit_3d, c_065, clamped_ndotl]);
+    body.extend_from_slice(&[(6 << 16) | 169, 3, shade, is_3d, lit_3d, c_100]);
+
+    body.extend_from_slice(&[(5 << 16) | 133, 3, lit_r, vgpr[(param0_regs.0 as usize) & 0xF], shade]);
+    body.extend_from_slice(&[(5 << 16) | 133, 3, lit_g, vgpr[(param0_regs.1 as usize) & 0xF], shade]);
+    body.extend_from_slice(&[(5 << 16) | 133, 3, lit_b, vgpr[(param0_regs.2 as usize) & 0xF], shade]);
+
     body.extend_from_slice(&[
         (7 << 16) | 80, 6, out_col,
-        vgpr[(param0_regs.0 as usize) & 0xF],
-        vgpr[(param0_regs.1 as usize) & 0xF],
-        vgpr[(param0_regs.2 as usize) & 0xF],
+        lit_r,
+        lit_g,
+        lit_b,
         vgpr[(param0_regs.3 as usize) & 0xF],
     ]);
     body.extend_from_slice(&[(3 << 16) | 62, 25, out_col]);
@@ -572,7 +616,6 @@ fn emit_dynamic_rdna2_compute_spirv(insts: &[Rdna2Inst]) -> Vec<u32> {
         (4 << 16) | 61, 3, 24, 23,
     ];
 
-    // Seed VGPR v0 with buffer[gl_GlobalInvocationID.x] and v1 with float(gl_GlobalInvocationID.x)
     let tid_f = alloc_id();
     body.extend_from_slice(&[(4 << 16) | 112, 3, tid_f, 22]);
 
@@ -638,7 +681,6 @@ fn emit_dynamic_rdna2_compute_spirv(insts: &[Rdna2Inst]) -> Vec<u32> {
         }
     }
 
-    // Store final v0 back into buffer[gl_GlobalInvocationID.x]
     body.extend_from_slice(&[(3 << 16) | 62, 23, vgpr[0]]);
 
     let mut spv = vec![

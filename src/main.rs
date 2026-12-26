@@ -12,7 +12,7 @@ use sdl3::mouse::MouseButton;
 use std::arch::asm;
 use std::env;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::ptr;
 use std::thread;
 use std::time::Duration;
@@ -24,6 +24,55 @@ const GUEST_STACK_SIZE: usize = 0x20_0000;
 const GUEST_TLS_ADDR: usize = 0x0000_0009_1000_0000;
 const GUEST_TLS_SIZE: usize = 0x1_0000;
 const GUEST_DEMO_FB_ADDR: usize = 0x0000_0010_0000_0000;
+const RECENT_LIST_PATH: &str = "./save_data/recent_titles.txt";
+
+fn load_recent_titles() -> Vec<String> {
+    fs::read_to_string(RECENT_LIST_PATH)
+        .unwrap_or_default()
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .map(String::from)
+        .collect()
+}
+
+fn record_recent_title(chosen: &str) {
+    if chosen == "--demo" {
+        return;
+    }
+    let mut recents = load_recent_titles();
+    recents.retain(|x| x != chosen);
+    recents.insert(0, chosen.to_string());
+    recents.truncate(5);
+    let _ = fs::create_dir_all("./save_data");
+    let _ = fs::write(RECENT_LIST_PATH, recents.join("\n"));
+}
+
+fn count_savedata_files() -> (usize, u64) {
+    let mut count = 0usize;
+    let mut bytes = 0u64;
+    if let Ok(entries) = fs::read_dir("./save_data") {
+        for entry in entries.flatten() {
+            if let Ok(meta) = entry.metadata() {
+                if meta.is_file() && entry.file_name() != "recent_titles.txt" {
+                    count += 1;
+                    bytes += meta.len();
+                }
+            }
+        }
+    }
+    (count, bytes)
+}
+
+fn clear_savedata_files() {
+    if let Ok(entries) = fs::read_dir("./save_data") {
+        for entry in entries.flatten() {
+            if entry.file_name() != "recent_titles.txt" {
+                let _ = fs::remove_file(entry.path());
+            }
+        }
+    }
+}
 
 fn align_down(addr: usize, align: usize) -> usize {
     addr & !(align - 1)
@@ -90,11 +139,7 @@ fn run_guest_video_demo() {
         }
     }
 }
-fn run_graphical_title_picker(
-    event_pump: &mut sdl3::EventPump,
-    window: &mut sdl3::video::Window,
-    search_dir: Option<&Path>,
-) -> Option<String> {
+fn build_launcher_entries(search_dir: Option<&Path>) -> (Vec<(String, String)>, Vec<String>) {
     let _ = fs::create_dir_all("./games");
     let candidates = if let Some(dir) = search_dir {
         loader::scan_ps5_binaries(&[dir])
@@ -102,8 +147,25 @@ fn run_graphical_title_picker(
         loader::scan_ps5_binaries(&[Path::new("."), Path::new("./games")])
     };
 
+    let recents = load_recent_titles();
+    let (save_count, save_bytes) = count_savedata_files();
+
     let mut items: Vec<(String, String)> = Vec::new();
     let mut paths: Vec<String> = Vec::new();
+
+    for recent_path in &recents {
+        let p = PathBuf::from(recent_path);
+        if p.exists() {
+            let name = p
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or("unknown")
+                .to_string();
+            let kb = fs::metadata(&p).map(|m| m.len() / 1024).unwrap_or(0);
+            items.push((name, format!("[RECENT] {} KB", kb)));
+            paths.push(recent_path.clone());
+        }
+    }
 
     items.push((
         "BUILT-IN SOFTWARE FRAMEBUFFER DEMO".to_string(),
@@ -112,6 +174,10 @@ fn run_graphical_title_picker(
     paths.push("--demo".to_string());
 
     for path in &candidates {
+        let path_str = path.to_string_lossy().into_owned();
+        if paths.iter().any(|existing| existing == &path_str) {
+            continue;
+        }
         let name = path
             .file_name()
             .and_then(|n| n.to_str())
@@ -124,10 +190,25 @@ fn run_graphical_title_picker(
             .to_ascii_uppercase();
         let kb = fs::metadata(path).map(|m| m.len() / 1024).unwrap_or(0);
         items.push((name, format!("[{}] {} KB", ext, kb)));
-        paths.push(path.to_string_lossy().into_owned());
+        paths.push(path_str);
     }
 
-    let mut selected: usize = if paths.len() > 1 { 1 } else { 0 };
+    items.push((
+        format!("SAVEDATA MANAGER ({} FILES, {} KB) - SELECT TO CLEAR", save_count, save_bytes / 1024),
+        "[DEL / SQUARE]".to_string(),
+    ));
+    paths.push("--clear-saves".to_string());
+
+    (items, paths)
+}
+
+fn run_graphical_title_picker(
+    event_pump: &mut sdl3::EventPump,
+    window: &mut sdl3::video::Window,
+    search_dir: Option<&Path>,
+) -> Option<String> {
+    let (mut items, mut paths) = build_launcher_entries(search_dir);
+    let mut selected: usize = 0;
     let mut is_fullscreen = false;
 
     loop {
@@ -162,18 +243,52 @@ fn run_graphical_title_picker(
                 } => {
                     selected = (selected + 1) % paths.len();
                 }
+                Event::KeyDown {
+                    keycode: Some(Keycode::Delete | Keycode::Backspace),
+                    repeat: false,
+                    ..
+                }
+                | Event::GamepadButtonDown {
+                    button: Button::West,
+                    ..
+                } => {
+                    clear_savedata_files();
+                    println!("[SaveData] Cleared all savedata files in ./save_data");
+                    let rebuilt = build_launcher_entries(search_dir);
+                    items = rebuilt.0;
+                    paths = rebuilt.1;
+                    selected = selected.min(paths.len().saturating_sub(1));
+                }
                 Event::GamepadButtonDown {
                     button: Button::South,
                     ..
                 } => {
-                    return Some(paths[selected].clone());
+                    if paths[selected] == "--clear-saves" {
+                        clear_savedata_files();
+                        let rebuilt = build_launcher_entries(search_dir);
+                        items = rebuilt.0;
+                        paths = rebuilt.1;
+                        selected = selected.min(paths.len().saturating_sub(1));
+                    } else {
+                        record_recent_title(&paths[selected]);
+                        return Some(paths[selected].clone());
+                    }
                 }
                 Event::KeyDown {
                     keycode: Some(Keycode::Return | Keycode::Space),
                     keymod,
                     ..
                 } if !keymod.intersects(Mod::LALTMOD | Mod::RALTMOD) => {
-                    return Some(paths[selected].clone());
+                    if paths[selected] == "--clear-saves" {
+                        clear_savedata_files();
+                        let rebuilt = build_launcher_entries(search_dir);
+                        items = rebuilt.0;
+                        paths = rebuilt.1;
+                        selected = selected.min(paths.len().saturating_sub(1));
+                    } else {
+                        record_recent_title(&paths[selected]);
+                        return Some(paths[selected].clone());
+                    }
                 }
                 Event::KeyDown {
                     keycode: Some(Keycode::F11),
@@ -205,7 +320,17 @@ fn run_graphical_title_picker(
                 } => {
                     let row_idx = ((y - 176.0) / 46.0).floor() as isize;
                     if row_idx >= 0 && (row_idx as usize) < paths.len() {
-                        return Some(paths[row_idx as usize].clone());
+                        let idx = row_idx as usize;
+                        if paths[idx] == "--clear-saves" {
+                            clear_savedata_files();
+                            let rebuilt = build_launcher_entries(search_dir);
+                            items = rebuilt.0;
+                            paths = rebuilt.1;
+                            selected = selected.min(paths.len().saturating_sub(1));
+                        } else {
+                            record_recent_title(&paths[idx]);
+                            return Some(paths[idx].clone());
+                        }
                     }
                 }
                 Event::Window {
@@ -271,6 +396,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             None => return Ok(()),
         }
     } else {
+        record_recent_title(&args[1]);
         args[1].clone()
     };
 

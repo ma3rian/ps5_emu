@@ -4,6 +4,9 @@ use std::sync::Mutex;
 
 const IT_NOP: u32 = 0x10;
 const IT_DISPATCH_DIRECT: u32 = 0x15;
+const IT_DISPATCH_INDIRECT: u32 = 0x16;
+const IT_DRAW_INDIRECT: u32 = 0x24;
+const IT_DRAW_INDEX_INDIRECT: u32 = 0x25;
 const IT_SET_BASE: u32 = 0x79;
 const IT_INDEX_TYPE: u32 = 0x2A;
 const IT_DRAW_INDEX_2: u32 = 0x27;
@@ -32,6 +35,8 @@ struct GpuRegisterState {
     vs_addr: usize,
     cs_addr: usize,
     vb_addr: usize,
+    ib_addr: usize,
+    indirect_base_addr: usize,
     cs_buf_addr: usize,
     cs_buf_bytes: usize,
     tex_addr: usize,
@@ -47,6 +52,8 @@ static GPU_STATE: Mutex<GpuRegisterState> = Mutex::new(GpuRegisterState {
     vs_addr: 0,
     cs_addr: 0,
     vb_addr: 0,
+    ib_addr: 0,
+    indirect_base_addr: 0,
     cs_buf_addr: 0,
     cs_buf_bytes: 0,
     tex_addr: 0,
@@ -61,7 +68,6 @@ static GPU_STATE: Mutex<GpuRegisterState> = Mutex::new(GpuRegisterState {
         0.0, 0.0, 0.0, 1.0,
     ],
 });
-
 pub fn process_pm4_command_buffer(dcb_ptr: *const u32, size_bytes: u32) {
     if dcb_ptr.is_null() || size_bytes < 4 {
         return;
@@ -137,9 +143,14 @@ pub fn process_pm4_command_buffer(dcb_ptr: *const u32, size_bytes: u32) {
             }
             IT_SET_BASE => {
                 if payload.len() >= 3 {
+                    let base_index = payload[0] & 0xF;
                     let addr = ((payload[2] as usize) << 32) | (payload[1] as usize);
                     if let Ok(mut st) = GPU_STATE.lock() {
-                        st.vb_addr = addr;
+                        match base_index {
+                            1 => st.indirect_base_addr = addr,
+                            2 => st.ib_addr = addr,
+                            _ => st.vb_addr = addr,
+                        }
                     }
                 }
             }
@@ -153,7 +164,6 @@ pub fn process_pm4_command_buffer(dcb_ptr: *const u32, size_bytes: u32) {
                 }
             }
             IT_DISPATCH_DIRECT => {
-                // payload: [dim_x, dim_y, dim_z, dispatch_initiator]
                 if payload.len() >= 3 {
                     let dim_x = payload[0].max(1);
                     let dim_y = payload[1].max(1);
@@ -172,6 +182,89 @@ pub fn process_pm4_command_buffer(dcb_ptr: *const u32, size_bytes: u32) {
                             dim_z,
                             st.cs_buf_addr as *mut u8,
                             byte_len,
+                        );
+                    }
+                }
+            }
+            IT_DISPATCH_INDIRECT => {
+                if let Ok(st) = GPU_STATE.lock() {
+                    let offset = payload.first().copied().unwrap_or(0) as usize;
+                    let args_ptr = (st.indirect_base_addr + offset) as *const u32;
+                    if !args_ptr.is_null() {
+                        let args = unsafe { std::slice::from_raw_parts(args_ptr, 3) };
+                        let dim_x = args[0].max(1);
+                        let dim_y = args[1].max(1);
+                        let dim_z = args[2].max(1);
+                        let cs_spv = compile_rdna2_to_spirv(ShaderStage::Compute, st.cs_addr as *const u32);
+                        let byte_len = if st.cs_buf_bytes > 0 {
+                            st.cs_buf_bytes
+                        } else {
+                            (dim_x * dim_y * dim_z * 64 * 4) as usize
+                        };
+                        video_out::submit_compute_dispatch(
+                            &cs_spv,
+                            dim_x,
+                            dim_y,
+                            dim_z,
+                            st.cs_buf_addr as *mut u8,
+                            byte_len,
+                        );
+                    }
+                }
+            }
+            IT_DRAW_INDIRECT => {
+                if let Ok(st) = GPU_STATE.lock() {
+                    let offset = payload.first().copied().unwrap_or(0) as usize;
+                    let args_ptr = (st.indirect_base_addr + offset) as *const u32;
+                    if !args_ptr.is_null() {
+                        let vertex_count = unsafe { *args_ptr };
+                        let vs_spv = compile_rdna2_to_spirv(ShaderStage::Vertex, st.vs_addr as *const u32);
+                        let ps_spv = compile_rdna2_to_spirv(ShaderStage::Fragment, st.ps_addr as *const u32);
+                        let tex = BoundTexture {
+                            addr: st.tex_addr,
+                            width: st.tex_width,
+                            height: st.tex_height,
+                        };
+                        video_out::submit_3d_draw(
+                            &vs_spv,
+                            &ps_spv,
+                            vertex_count,
+                            st.vb_addr as *const f32,
+                            &st.mvp,
+                            tex,
+                            None,
+                            st.alpha_blend,
+                        );
+                    }
+                }
+            }
+            IT_DRAW_INDEX_INDIRECT => {
+                if let Ok(st) = GPU_STATE.lock() {
+                    let offset = payload.first().copied().unwrap_or(0) as usize;
+                    let args_ptr = (st.indirect_base_addr + offset) as *const u32;
+                    if !args_ptr.is_null() {
+                        let index_count = unsafe { *args_ptr };
+                        let vs_spv = compile_rdna2_to_spirv(ShaderStage::Vertex, st.vs_addr as *const u32);
+                        let ps_spv = compile_rdna2_to_spirv(ShaderStage::Fragment, st.ps_addr as *const u32);
+                        let tex = BoundTexture {
+                            addr: st.tex_addr,
+                            width: st.tex_width,
+                            height: st.tex_height,
+                        };
+                        let indexed = Some(IndexedDraw {
+                            index_count,
+                            index_addr: st.ib_addr,
+                            index_is_u32: st.index_is_u32,
+                        });
+                        video_out::submit_3d_draw(
+                            &vs_spv,
+                            &ps_spv,
+                            index_count,
+                            st.vb_addr as *const f32,
+                            &st.mvp,
+                            tex,
+                            indexed,
+                            st.alpha_blend,
                         );
                     }
                 }
