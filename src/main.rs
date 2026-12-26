@@ -514,13 +514,10 @@ fn run_graphical_title_picker(
                         continue;
                     }
                     let (win_w, win_h) = window.size();
-                    let (px_w, px_h) = window.size_in_pixels();
-                    let sx = if win_w > 0 { (px_w as f32) / (win_w as f32) } else { 1.0 };
-                    let sy = if win_h > 0 { (px_h as f32) / (win_h as f32) } else { 1.0 };
-                    let mx = x * sx;
-                    let my = y * sy;
-                    let sw = px_w as f32;
-                    let sh = px_h as f32;
+                    let sw = 1280.0f32;
+                    let sh = 720.0f32;
+                    let mx = if win_w > 0 { x * sw / (win_w as f32) } else { x };
+                    let my = if win_h > 0 { y * sh / (win_h as f32) } else { y };
 
                     let btn_y = sh - 153.0;
                     let is_save_mgr = items.get(selected).map(|(t, _)| t.contains("SAVEDATA")).unwrap_or(false);
@@ -546,10 +543,9 @@ fn run_graphical_title_picker(
                     ..
                 } => {
                     let (win_w, win_h) = window.size();
-                    let (px_w, px_h) = window.size_in_pixels();
-                    let x = x * if win_w > 0 { (px_w as f32) / (win_w as f32) } else { 1.0 };
-                    let y = y * if win_h > 0 { (px_h as f32) / (win_h as f32) } else { 1.0 };
-                    let btn_y = (px_h as f32) - 153.0;
+                    let x = if win_w > 0 { x * 1280.0 / (win_w as f32) } else { x };
+                    let y = if win_h > 0 { y * 720.0 / (win_h as f32) } else { y };
+                    let btn_y = 720.0 - 153.0;
                     let is_save_mgr = items.get(selected).map(|(t, _)| t.contains("SAVEDATA")).unwrap_or(false);
                     let btn_w = if is_save_mgr { 230.0 } else { 190.0 };
 

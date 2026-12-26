@@ -115,13 +115,15 @@ pub fn record_draw_and_build_vertices(
     verts
 }
 pub fn build_launcher_ui_vertices(
-    screen_w: f32,
-    screen_h: f32,
+    _raw_w: f32,
+    _raw_h: f32,
     items: &[(String, String)],
     selected_idx: usize,
     scroll_offset: usize,
     focus_dots: bool,
 ) -> Vec<f32> {
+    let screen_w = 1280.0f32;
+    let screen_h = 720.0f32;
     let mut verts: Vec<f32> = Vec::with_capacity(48000 * 8);
     let t = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs_f32()).unwrap_or(0.0);
 
