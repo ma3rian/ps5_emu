@@ -548,12 +548,23 @@ fn run_graphical_title_picker(
                         edge_vel = 14.0 * ((mx - (sw - 64.0)) / 64.0).clamp(0.25, 1.0);
                     } else {
                         edge_vel = 0.0;
-                        if my >= 104.0 && my <= 320.0 && mx >= 64.0 && mx <= 880.0 {
-                            let world_x = mx - 64.0 + scroll_pos;
-                            let target_idx = (world_x / 184.0).floor() as usize;
-                            if target_idx < paths.len() && target_idx != selected {
-                                selected = target_idx;
-                                focus_dots = false;
+                        if my >= 104.0 && my <= 320.0 && mx >= 64.0 && mx <= 920.0 {
+                            let mut cur_x = 64.0f32 - scroll_pos;
+                            for idx in 0..paths.len() {
+                                if paths[idx] == "--profile" || paths[idx] == "--clear-saves" {
+                                    break;
+                                }
+                                let is_sel = idx == selected;
+                                let size = if is_sel { 216.0 } else { 152.0 };
+                                let ty = if is_sel { 104.0 } else { 122.0 };
+                                if mx >= cur_x && mx <= cur_x + size && my >= ty && my <= ty + size {
+                                    if idx != selected {
+                                        selected = idx;
+                                        focus_dots = false;
+                                    }
+                                    break;
+                                }
+                                cur_x += size + 22.0;
                             }
                         }
                     }
