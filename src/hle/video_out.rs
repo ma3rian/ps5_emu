@@ -196,6 +196,15 @@ extern "C" fn sce_video_out_get_flip_status(_handle: i32, status_out: *mut u64) 
     0
 }
 
+pub fn current_flip_count() -> u64 {
+    if let Some(lock) = VIDEO_STATE.get() {
+        if let Ok(state) = lock.lock() {
+            return state.flip_count;
+        }
+    }
+    0
+}
+
 pub fn submit_flip_internal(handle: i32, buffer_index: i32, flip_mode: i32, flip_arg: i64) -> i32 {
     sce_video_out_submit_flip(handle, buffer_index, flip_mode, flip_arg)
 }

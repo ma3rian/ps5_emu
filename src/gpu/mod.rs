@@ -560,11 +560,15 @@ impl VulkanPresenter {
             let mut dynamic_rendering = vk::PhysicalDeviceDynamicRenderingFeatures::default()
                 .dynamic_rendering(true);
 
+            let enabled_features = vk::PhysicalDeviceFeatures::default()
+                .sampler_anisotropy(true);
+
             let device_extensions = [khr::swapchain::NAME.as_ptr()];
             let device_info = vk::DeviceCreateInfo::default()
                 .push_next(&mut dynamic_rendering)
                 .queue_create_infos(&queue_info)
-                .enabled_extension_names(&device_extensions);
+                .enabled_extension_names(&device_extensions)
+                .enabled_features(&enabled_features);
 
             let device = instance.create_device(pdevice, &device_info, None)?;
             let graphics_queue = device.get_device_queue(queue_family_index, 0);
@@ -1217,7 +1221,7 @@ impl VulkanPresenter {
                             .subresource_range(vk::ImageSubresourceRange {
                                 aspect_mask: vk::ImageAspectFlags::COLOR,
                                 base_mip_level: 0,
-                                level_count: 1,
+                                level_count: gpu_tex.mip_levels,
                                 base_array_layer: 0,
                                 layer_count: 1,
                             });
@@ -1249,27 +1253,11 @@ impl VulkanPresenter {
                             vk::ImageLayout::TRANSFER_DST_OPTIMAL,
                             &[region],
                         );
-                        let to_shader = vk::ImageMemoryBarrier::default()
-                            .old_layout(vk::ImageLayout::TRANSFER_DST_OPTIMAL)
-                            .new_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL)
-                            .src_access_mask(vk::AccessFlags::TRANSFER_WRITE)
-                            .dst_access_mask(vk::AccessFlags::SHADER_READ)
-                            .image(gpu_tex.image)
-                            .subresource_range(vk::ImageSubresourceRange {
-                                aspect_mask: vk::ImageAspectFlags::COLOR,
-                                base_mip_level: 0,
-                                level_count: 1,
-                                base_array_layer: 0,
-                                layer_count: 1,
-                            });
-                        self.device.cmd_pipeline_barrier(
+                        gpu_tex.record_generate_mipmaps(
+                            &self.device,
                             cmd,
-                            vk::PipelineStageFlags::TRANSFER,
-                            vk::PipelineStageFlags::FRAGMENT_SHADER,
-                            vk::DependencyFlags::empty(),
-                            &[],
-                            &[],
-                            &[to_shader],
+                            texture.width,
+                            texture.height,
                         );
                         let _ = self.device.end_command_buffer(cmd);
                         let cmds = [cmd];
@@ -1291,6 +1279,10 @@ impl VulkanPresenter {
                             .descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER)
                             .image_info(&img_info)];
                         self.device.update_descriptor_sets(&write_ds, &[]);
+                        println!(
+                            "[Vulkan 1.4] Uploaded {}x{} RGBA8 texture with {} mip levels & 16x anisotropy",
+                            texture.width, texture.height, gpu_tex.mip_levels
+                        );
                         *tex_slot = Some((texture.addr, texture.width, texture.height, gpu_tex));
                     }
                 }
