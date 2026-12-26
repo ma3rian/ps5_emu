@@ -217,7 +217,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     hle::audio_out::init_audio_out(&audio_subsystem);
 
     let gamepad_subsystem = sdl_context.gamepad()?;
-    let active_gamepad = gamepad_subsystem
+    let mut active_gamepad = gamepad_subsystem
         .gamepads()
         .ok()
         .and_then(|ids| ids.into_iter().next())
@@ -258,6 +258,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         "ps5_emu - {} - Vulkan 1.4 (RTX 4080 SUPER) [F1: HUD | F2: V-Sync | F11: Fullscreen]",
         target_arg
     ))?;
+
     if target_arg == "--demo" {
         thread::spawn(|| {
             run_guest_video_demo();
@@ -461,7 +462,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             .pressed_scancodes()
             .filter_map(|sc| Keycode::from_scancode(sc, Mod::NOMOD, false))
             .collect();
-        hle::pad::update_from_sdl(active_gamepad.as_ref(), &keys);
+        hle::pad::update_from_sdl(active_gamepad.as_mut(), &keys);
 
         thread::sleep(Duration::from_millis(8));
     }

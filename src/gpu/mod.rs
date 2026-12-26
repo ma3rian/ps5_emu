@@ -4,7 +4,7 @@ pub mod shader_recompiler;
 pub mod texture;
 
 use ash::{khr, vk, Device, Entry, Instance};
-use pm4::BoundTexture;
+use pm4::{BoundTexture, IndexedDraw};
 use raw_window_handle::{HasDisplayHandle, HasWindowHandle};
 use sdl3::video::Window;
 use shader_recompiler::{compile_rdna2_to_spirv, ShaderStage};
@@ -64,7 +64,7 @@ pub struct VulkanPresenter {
     image_available_sem: vk::Semaphore,
     render_finished_sem: vk::Semaphore,
     in_flight_fence: vk::Fence,
-    pipeline_cache: Mutex<HashMap<(u64, u64), (vk::Pipeline, vk::PipelineLayout)>>,
+    pipeline_cache: Mutex<HashMap<(u64, u64, bool), (vk::Pipeline, vk::PipelineLayout)>>,
 }
 
 unsafe impl Send for VulkanPresenter {}
@@ -375,7 +375,11 @@ impl VulkanPresenter {
             let staging_size: vk::DeviceSize = 3840 * 2160 * 4;
             let buf_info = vk::BufferCreateInfo::default()
                 .size(staging_size)
-                .usage(vk::BufferUsageFlags::TRANSFER_SRC | vk::BufferUsageFlags::VERTEX_BUFFER)
+                .usage(
+                    vk::BufferUsageFlags::TRANSFER_SRC
+                        | vk::BufferUsageFlags::VERTEX_BUFFER
+                        | vk::BufferUsageFlags::INDEX_BUFFER,
+                )
                 .sharing_mode(vk::SharingMode::EXCLUSIVE);
             let staging_buffer = device.create_buffer(&buf_info, None)?;
             let mem_reqs = device.get_buffer_memory_requirements(staging_buffer);
@@ -549,7 +553,7 @@ impl VulkanPresenter {
             let _ = self.device.wait_for_fences(&[self.in_flight_fence], true, 100_000_000);
             let _ = self.device.reset_fences(&[self.in_flight_fence]);
 
-            let (pipeline, pipeline_layout) = self.get_or_create_pipeline(vs_spirv, ps_spirv, vs_hash, ps_hash);
+            let (pipeline, pipeline_layout) = self.get_or_create_pipeline(vs_spirv, ps_spirv, vs_hash, ps_hash, false);
 
             let vb_offset: u64 = 0x100_0000;
             let vb_bytes = (vertex_count as usize) * 32;
@@ -741,15 +745,17 @@ impl VulkanPresenter {
             }
         }
     }
+
     unsafe fn get_or_create_pipeline(
         &self,
         vs_spirv: &[u32],
         ps_spirv: &[u32],
         vs_hash: u64,
         ps_hash: u64,
+        alpha_blend: bool,
     ) -> (vk::Pipeline, vk::PipelineLayout) {
         let mut cache = self.pipeline_cache.lock().unwrap();
-        if let Some(&cached) = cache.get(&(vs_hash, ps_hash)) {
+        if let Some(&cached) = cache.get(&(vs_hash, ps_hash, alpha_blend)) {
             return cached;
         }
 
@@ -824,14 +830,20 @@ impl VulkanPresenter {
 
         let depth_stencil = vk::PipelineDepthStencilStateCreateInfo::default()
             .depth_test_enable(true)
-            .depth_write_enable(true)
+            .depth_write_enable(!alpha_blend)
             .depth_compare_op(vk::CompareOp::LESS)
             .depth_bounds_test_enable(false)
             .stencil_test_enable(false);
 
         let color_blend_attachment = [vk::PipelineColorBlendAttachmentState::default()
             .color_write_mask(vk::ColorComponentFlags::RGBA)
-            .blend_enable(false)];
+            .blend_enable(alpha_blend)
+            .src_color_blend_factor(vk::BlendFactor::SRC_ALPHA)
+            .dst_color_blend_factor(vk::BlendFactor::ONE_MINUS_SRC_ALPHA)
+            .color_blend_op(vk::BlendOp::ADD)
+            .src_alpha_blend_factor(vk::BlendFactor::ONE)
+            .dst_alpha_blend_factor(vk::BlendFactor::ZERO)
+            .alpha_blend_op(vk::BlendOp::ADD)];
         let color_blending = vk::PipelineColorBlendStateCreateInfo::default()
             .attachments(&color_blend_attachment);
 
@@ -877,8 +889,11 @@ impl VulkanPresenter {
         self.device.destroy_shader_module(vs_module, None);
         self.device.destroy_shader_module(ps_module, None);
 
-        println!("[Vulkan 1.4] Compiled & cached dynamic 3D+HUD pipeline ({:#x}, {:#x})", vs_hash, ps_hash);
-        cache.insert((vs_hash, ps_hash), (new_pipe, new_layout));
+        println!(
+            "[Vulkan 1.4] Compiled & cached dynamic 3D+HUD pipeline ({:#x}, {:#x}, blend={})",
+            vs_hash, ps_hash, alpha_blend
+        );
+        cache.insert((vs_hash, ps_hash, alpha_blend), (new_pipe, new_layout));
         (new_pipe, new_layout)
     }
     pub fn draw_3d_spirv(
@@ -889,6 +904,8 @@ impl VulkanPresenter {
         vertex_ptr: *const f32,
         mvp: &[f32; 16],
         texture: BoundTexture,
+        indexed: Option<IndexedDraw>,
+        alpha_blend: bool,
     ) {
         let mut h1 = DefaultHasher::new();
         vs_spirv.hash(&mut h1);
@@ -906,7 +923,8 @@ impl VulkanPresenter {
             let _ = self.device.wait_for_fences(&[self.in_flight_fence], true, 100_000_000);
             let _ = self.device.reset_fences(&[self.in_flight_fence]);
 
-            let (pipeline, pipeline_layout) = self.get_or_create_pipeline(vs_spirv, ps_spirv, vs_hash, ps_hash);
+            let (pipeline, pipeline_layout) =
+                self.get_or_create_pipeline(vs_spirv, ps_spirv, vs_hash, ps_hash, alpha_blend);
 
             if texture.addr != 0 && texture.width > 0 && texture.height > 0 {
                 let mut tex_slot = self.active_texture.lock().unwrap();
@@ -1019,9 +1037,39 @@ impl VulkanPresenter {
                 }
             }
             let vb_offset: u64 = 0x100_0000;
-            let vb_bytes = (vertex_count as usize) * 32;
+            let upload_vert_count = if let Some(idx_draw) = indexed {
+                let mut max_idx = 0u32;
+                if idx_draw.index_addr != 0 && idx_draw.index_count > 0 {
+                    if idx_draw.index_is_u32 {
+                        let s = std::slice::from_raw_parts(idx_draw.index_addr as *const u32, idx_draw.index_count as usize);
+                        max_idx = s.iter().copied().max().unwrap_or(0);
+                    } else {
+                        let s = std::slice::from_raw_parts(idx_draw.index_addr as *const u16, idx_draw.index_count as usize);
+                        max_idx = s.iter().map(|&v| v as u32).max().unwrap_or(0);
+                    }
+                }
+                max_idx + 1
+            } else {
+                vertex_count
+            };
+
+            let vb_bytes = (upload_vert_count as usize) * 32;
             if !vertex_ptr.is_null() && vb_bytes > 0 {
                 ptr::copy_nonoverlapping(vertex_ptr as *const u8, self.staging_mapped.add(vb_offset as usize), vb_bytes);
+            }
+
+            let ib_offset = vb_offset + (vb_bytes as u64) + 256;
+            let mut ib_bytes = 0u64;
+            if let Some(idx_draw) = indexed {
+                if idx_draw.index_addr != 0 && idx_draw.index_count > 0 {
+                    let elem_size = if idx_draw.index_is_u32 { 4 } else { 2 };
+                    ib_bytes = (idx_draw.index_count as u64) * elem_size;
+                    ptr::copy_nonoverlapping(
+                        idx_draw.index_addr as *const u8,
+                        self.staging_mapped.add(ib_offset as usize),
+                        ib_bytes as usize,
+                    );
+                }
             }
 
             let sc = self.sc.lock().unwrap();
@@ -1151,7 +1199,18 @@ impl VulkanPresenter {
             let mvp_bytes = std::slice::from_raw_parts(mvp.as_ptr() as *const u8, 64);
             self.device.cmd_push_constants(cmd, pipeline_layout, vk::ShaderStageFlags::VERTEX, 0, mvp_bytes);
             self.device.cmd_bind_vertex_buffers(cmd, 0, &[self.staging_buffer], &[vb_offset]);
-            self.device.cmd_draw(cmd, vertex_count, 1, 0, 0);
+
+            if let Some(idx_draw) = indexed {
+                let index_type = if idx_draw.index_is_u32 {
+                    vk::IndexType::UINT32
+                } else {
+                    vk::IndexType::UINT16
+                };
+                self.device.cmd_bind_index_buffer(cmd, self.staging_buffer, ib_offset, index_type);
+                self.device.cmd_draw_indexed(cmd, idx_draw.index_count, 1, 0, 0, 0);
+            } else {
+                self.device.cmd_draw(cmd, vertex_count, 1, 0, 0);
+            }
 
             let cached_count = self.pipeline_cache.lock().map(|c| c.len()).unwrap_or(1);
             let hud_verts = hud::record_draw_and_build_vertices(
@@ -1161,7 +1220,7 @@ impl VulkanPresenter {
             );
             let hud_vert_count = (hud_verts.len() / 8) as u32;
             if hud_vert_count > 0 {
-                let hud_offset = vb_offset + (vb_bytes as u64) + 256;
+                let hud_offset = ib_offset + ib_bytes + 256;
                 let hud_bytes = hud_verts.len() * 4;
                 ptr::copy_nonoverlapping(
                     hud_verts.as_ptr() as *const u8,

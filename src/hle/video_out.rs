@@ -1,4 +1,4 @@
-use crate::gpu::pm4::BoundTexture;
+use crate::gpu::pm4::{BoundTexture, IndexedDraw};
 use crate::gpu::VulkanPresenter;
 use crate::syscall::HostFsGuard;
 use std::collections::HashMap;
@@ -74,11 +74,22 @@ pub fn submit_3d_draw(
     vertex_ptr: *const f32,
     mvp: &[f32; 16],
     texture: BoundTexture,
+    indexed: Option<IndexedDraw>,
+    alpha_blend: bool,
 ) {
     if let Some(lock) = VIDEO_STATE.get() {
         if let Ok(state) = lock.lock() {
             if let Some(ref presenter) = state.presenter {
-                presenter.draw_3d_spirv(vs_spirv, ps_spirv, vertex_count, vertex_ptr, mvp, texture);
+                presenter.draw_3d_spirv(
+                    vs_spirv,
+                    ps_spirv,
+                    vertex_count,
+                    vertex_ptr,
+                    mvp,
+                    texture,
+                    indexed,
+                    alpha_blend,
+                );
             }
         }
     }

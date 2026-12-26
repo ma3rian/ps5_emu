@@ -196,7 +196,7 @@ pub fn compile_rdna2_to_spirv(stage: ShaderStage, code_ptr: *const u32) -> Vec<u
     );
 
     match stage {
-        ShaderStage::Vertex => emit_3d_mvp_color_uv_vertex_spirv(),
+        ShaderStage::Vertex => emit_dynamic_rdna2_vertex_spirv(&decoded),
         ShaderStage::Fragment => emit_dynamic_textured_fragment_spirv(&decoded, uses_texture),
     }
 }
@@ -349,23 +349,15 @@ fn emit_dynamic_textured_fragment_spirv(insts: &[Rdna2Inst], uses_texture: bool)
     spv.extend_from_slice(&[(1 << 16) | 253, (1 << 16) | 56]);
     spv
 }
+fn emit_dynamic_rdna2_vertex_spirv(insts: &[Rdna2Inst]) -> Vec<u32> {
+    let next_id = std::cell::Cell::new(34u32);
+    let alloc_id = || {
+        let id = next_id.get();
+        next_id.set(id + 1);
+        id
+    };
 
-fn emit_3d_mvp_color_uv_vertex_spirv() -> Vec<u32> {
-    vec![
-        SPIRV_MAGIC, SPIRV_VERSION_1_3, 0x0001_0000, 34, 0,
-        (2 << 16) | 17, 1,
-        (3 << 16) | 14, 0, 1,
-        (11 << 16) | 15, 0, 4, u32::from_le_bytes(*b"main"), 0, 11, 13, 24, 25, 29, 31,
-        (4 << 16) | 71, 11, 11, 0,
-        (4 << 16) | 71, 13, 30, 0,
-        (4 << 16) | 71, 24, 30, 1,
-        (4 << 16) | 71, 29, 30, 2,
-        (4 << 16) | 71, 25, 30, 0,
-        (4 << 16) | 71, 31, 30, 1,
-        (3 << 16) | 71, 15, 2,
-        (4 << 16) | 72, 15, 0, 5,
-        (5 << 16) | 72, 15, 0, 35, 0,
-        (5 << 16) | 72, 15, 0, 7, 16,
+    let mut decls: Vec<u32> = vec![
         (2 << 16) | 19, 1,
         (3 << 16) | 33, 2, 1,
         (3 << 16) | 22, 3, 32,
@@ -388,18 +380,133 @@ fn emit_3d_mvp_color_uv_vertex_spirv() -> Vec<u32> {
         (4 << 16) | 59, 7, 25, 3,
         (4 << 16) | 59, 30, 31, 3,
         (4 << 16) | 59, 16, 19, 9,
-        (5 << 16) | 54, 1, 4, 0, 2,
-        (2 << 16) | 248, 5,
+    ];
+
+    let mut body: Vec<u32> = vec![
         (5 << 16) | 65, 17, 20, 19, 18,
         (4 << 16) | 61, 14, 21, 20,
         (4 << 16) | 61, 6, 22, 13,
-        (5 << 16) | 145, 6, 23, 21, 22,
-        (3 << 16) | 62, 11, 23,
         (4 << 16) | 61, 6, 26, 24,
-        (3 << 16) | 62, 25, 26,
         (4 << 16) | 61, 27, 32, 29,
-        (3 << 16) | 62, 31, 32,
-        (1 << 16) | 253,
-        (1 << 16) | 56,
-    ]
+    ];
+
+    let mut vgpr = [0u32; 16];
+    for comp in 0..4u32 {
+        let p_c = alloc_id();
+        let c_c = alloc_id();
+        body.extend_from_slice(&[(5 << 16) | 81, 3, p_c, 22, comp]);
+        body.extend_from_slice(&[(5 << 16) | 81, 3, c_c, 26, comp]);
+        vgpr[comp as usize] = p_c;
+        vgpr[(4 + comp) as usize] = c_c;
+    }
+
+    let mut pos_regs: (u8, u8, u8, u8) = (0, 1, 2, 3);
+    let mut param0_regs: (u8, u8, u8, u8) = (4, 5, 6, 7);
+
+    let mut materialize_src = |src: SrcOperand, vgpr_map: &[u32; 16]| -> u32 {
+        match src {
+            SrcOperand::Vgpr(r) => vgpr_map[(r as usize) & 0xF],
+            SrcOperand::InlineFloat(f) => {
+                let cid = alloc_id();
+                decls.extend_from_slice(&[(4 << 16) | 43, 3, cid, f.to_bits()]);
+                cid
+            }
+            SrcOperand::LiteralBits(bits) => {
+                let cid = alloc_id();
+                decls.extend_from_slice(&[(4 << 16) | 43, 3, cid, bits]);
+                cid
+            }
+        }
+    };
+    for inst in insts {
+        match *inst {
+            Rdna2Inst::VMovB32 { vdst, src0 } => {
+                let val_id = materialize_src(src0, &vgpr);
+                vgpr[(vdst as usize) & 0xF] = val_id;
+            }
+            Rdna2Inst::VAddF32 { vdst, src0, vsrc1 } => {
+                let a = materialize_src(src0, &vgpr);
+                let b = vgpr[(vsrc1 as usize) & 0xF];
+                let res = alloc_id();
+                body.extend_from_slice(&[(5 << 16) | 129, 3, res, a, b]);
+                vgpr[(vdst as usize) & 0xF] = res;
+            }
+            Rdna2Inst::VSubF32 { vdst, src0, vsrc1 } => {
+                let a = materialize_src(src0, &vgpr);
+                let b = vgpr[(vsrc1 as usize) & 0xF];
+                let res = alloc_id();
+                body.extend_from_slice(&[(5 << 16) | 131, 3, res, a, b]);
+                vgpr[(vdst as usize) & 0xF] = res;
+            }
+            Rdna2Inst::VMulF32 { vdst, src0, vsrc1 } => {
+                let a = materialize_src(src0, &vgpr);
+                let b = vgpr[(vsrc1 as usize) & 0xF];
+                let res = alloc_id();
+                body.extend_from_slice(&[(5 << 16) | 133, 3, res, a, b]);
+                vgpr[(vdst as usize) & 0xF] = res;
+            }
+            Rdna2Inst::VFmaF32 { vdst, src0, src1, src2 } => {
+                let a = materialize_src(src0, &vgpr);
+                let b = materialize_src(src1, &vgpr);
+                let c = materialize_src(src2, &vgpr);
+                let mul_id = alloc_id();
+                let add_id = alloc_id();
+                body.extend_from_slice(&[(5 << 16) | 133, 3, mul_id, a, b]);
+                body.extend_from_slice(&[(5 << 16) | 129, 3, add_id, mul_id, c]);
+                vgpr[(vdst as usize) & 0xF] = add_id;
+            }
+            Rdna2Inst::Exp { target: 12, vsrc } => {
+                pos_regs = vsrc;
+            }
+            Rdna2Inst::Exp { target: 32, vsrc } => {
+                param0_regs = vsrc;
+            }
+            _ => {}
+        }
+    }
+
+    let pos_vec = alloc_id();
+    let clip_pos = alloc_id();
+    let out_col = alloc_id();
+    body.extend_from_slice(&[
+        (7 << 16) | 80, 6, pos_vec,
+        vgpr[(pos_regs.0 as usize) & 0xF],
+        vgpr[(pos_regs.1 as usize) & 0xF],
+        vgpr[(pos_regs.2 as usize) & 0xF],
+        vgpr[(pos_regs.3 as usize) & 0xF],
+    ]);
+    body.extend_from_slice(&[(5 << 16) | 145, 6, clip_pos, 21, pos_vec]);
+    body.extend_from_slice(&[(3 << 16) | 62, 11, clip_pos]);
+
+    body.extend_from_slice(&[
+        (7 << 16) | 80, 6, out_col,
+        vgpr[(param0_regs.0 as usize) & 0xF],
+        vgpr[(param0_regs.1 as usize) & 0xF],
+        vgpr[(param0_regs.2 as usize) & 0xF],
+        vgpr[(param0_regs.3 as usize) & 0xF],
+    ]);
+    body.extend_from_slice(&[(3 << 16) | 62, 25, out_col]);
+    body.extend_from_slice(&[(3 << 16) | 62, 31, 32]);
+
+    let mut spv = vec![
+        SPIRV_MAGIC, SPIRV_VERSION_1_3, 0x0001_0000, next_id.get(), 0,
+        (2 << 16) | 17, 1,
+        (3 << 16) | 14, 0, 1,
+        (11 << 16) | 15, 0, 4, u32::from_le_bytes(*b"main"), 0, 11, 13, 24, 25, 29, 31,
+        (4 << 16) | 71, 11, 11, 0,
+        (4 << 16) | 71, 13, 30, 0,
+        (4 << 16) | 71, 24, 30, 1,
+        (4 << 16) | 71, 29, 30, 2,
+        (4 << 16) | 71, 25, 30, 0,
+        (4 << 16) | 71, 31, 30, 1,
+        (3 << 16) | 71, 15, 2,
+        (4 << 16) | 72, 15, 0, 5,
+        (5 << 16) | 72, 15, 0, 35, 0,
+        (5 << 16) | 72, 15, 0, 7, 16,
+    ];
+    spv.extend_from_slice(&decls);
+    spv.extend_from_slice(&[(5 << 16) | 54, 1, 4, 0, 2, (2 << 16) | 248, 5]);
+    spv.extend_from_slice(&body);
+    spv.extend_from_slice(&[(1 << 16) | 253, (1 << 16) | 56]);
+    spv
 }

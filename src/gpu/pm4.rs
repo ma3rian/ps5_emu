@@ -1,205 +1,202 @@
 use crate::gpu::shader_recompiler::{compile_rdna2_to_spirv, ShaderStage};
 use crate::hle::video_out;
-use std::collections::HashMap;
+use std::sync::Mutex;
 
 const IT_NOP: u32 = 0x10;
+const IT_SET_BASE: u32 = 0x79;
+const IT_INDEX_TYPE: u32 = 0x2A;
 const IT_DRAW_INDEX_2: u32 = 0x27;
 const IT_DRAW_INDEX_AUTO: u32 = 0x2D;
 const IT_WRITE_DATA: u32 = 0x37;
-const IT_EVENT_WRITE_EOP: u32 = 0x47;
 const IT_SET_CONTEXT_REG: u32 = 0x69;
 const IT_SET_SH_REG: u32 = 0x76;
-const IT_SET_BASE: u32 = 0x79;
+const IT_EVENT_WRITE: u32 = 0x46;
 
-const SPI_SHADER_PGM_LO_PS: u32 = 0x2C08;
-const SPI_SHADER_PGM_HI_PS: u32 = 0x2C09;
-const SPI_SHADER_USER_DATA_PS_0: u32 = 0x2C0C;
-const SPI_SHADER_PGM_LO_VS: u32 = 0x2C48;
-const SPI_SHADER_PGM_HI_VS: u32 = 0x2C49;
-
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy)]
 pub struct BoundTexture {
     pub addr: usize,
     pub width: u32,
     pub height: u32,
 }
 
-pub struct GpuContextState {
-    pub sh_regs: HashMap<u32, u32>,
-    pub ctx_regs: HashMap<u32, u32>,
-    pub compiled_shaders: HashMap<usize, Vec<u32>>,
-    pub vertex_buffer_addr: usize,
-    pub bound_texture: BoundTexture,
-    pub mvp_matrix: [f32; 16],
-    pub draw_count: u64,
+#[derive(Clone, Copy)]
+pub struct IndexedDraw {
+    pub index_count: u32,
+    pub index_addr: usize,
+    pub index_is_u32: bool,
 }
 
-impl GpuContextState {
-    pub fn new() -> Self {
-        let identity: [f32; 16] = [
-            1.0, 0.0, 0.0, 0.0,
-            0.0, 1.0, 0.0, 0.0,
-            0.0, 0.0, 1.0, 0.0,
-            0.0, 0.0, 0.0, 1.0,
-        ];
-        Self {
-            sh_regs: HashMap::new(),
-            ctx_regs: HashMap::new(),
-            compiled_shaders: HashMap::new(),
-            vertex_buffer_addr: 0,
-            bound_texture: BoundTexture::default(),
-            mvp_matrix: identity,
-            draw_count: 0,
-        }
+struct GpuRegisterState {
+    ps_addr: usize,
+    vs_addr: usize,
+    vb_addr: usize,
+    tex_addr: usize,
+    tex_width: u32,
+    tex_height: u32,
+    alpha_blend: bool,
+    index_is_u32: bool,
+    mvp: [f32; 16],
+}
+
+static GPU_STATE: Mutex<GpuRegisterState> = Mutex::new(GpuRegisterState {
+    ps_addr: 0,
+    vs_addr: 0,
+    vb_addr: 0,
+    tex_addr: 0,
+    tex_width: 0,
+    tex_height: 0,
+    alpha_blend: false,
+    index_is_u32: false,
+    mvp: [
+        1.0, 0.0, 0.0, 0.0,
+        0.0, 1.0, 0.0, 0.0,
+        0.0, 0.0, 1.0, 0.0,
+        0.0, 0.0, 0.0, 1.0,
+    ],
+});
+
+pub fn process_pm4_command_buffer(dcb_ptr: *const u32, size_bytes: u32) {
+    if dcb_ptr.is_null() || size_bytes < 4 {
+        return;
     }
 
-    fn get_shader_addr(&self, lo_reg: u32, hi_reg: u32) -> usize {
-        let lo = *self.sh_regs.get(&lo_reg).unwrap_or(&0) as usize;
-        let hi = *self.sh_regs.get(&hi_reg).unwrap_or(&0) as usize;
-        ((hi << 32) | lo) << 8
-    }
+    let dword_count = (size_bytes as usize) / 4;
+    let stream = unsafe { std::slice::from_raw_parts(dcb_ptr, dword_count) };
+    let mut idx = 0;
 
-    fn refresh_ps_texture_descriptor(&mut self) {
-        // PS5 GCN/RDNA2 8-dword T# descriptor in SPI_SHADER_USER_DATA_PS_0..7:
-        // dword[0] = base_addr_lo (256B aligned), dword[1] = base_addr_hi (16 bits),
-        // dword[2] = (width - 1) | ((height - 1) << 14)
-        let t0 = *self.sh_regs.get(&SPI_SHADER_USER_DATA_PS_0).unwrap_or(&0) as usize;
-        let t1 = *self.sh_regs.get(&(SPI_SHADER_USER_DATA_PS_0 + 1)).unwrap_or(&0) as usize;
-        let t2 = *self.sh_regs.get(&(SPI_SHADER_USER_DATA_PS_0 + 2)).unwrap_or(&0);
-        if t0 != 0 && t2 != 0 {
-            let addr = (((t1 & 0xFFFF) << 32) | t0) << 8;
-            let width = (t2 & 0x3FFF) + 1;
-            let height = ((t2 >> 14) & 0x3FFF) + 1;
-            self.bound_texture = BoundTexture { addr, width, height };
-        }
-    }
+    while idx < stream.len() {
+        let header = stream[idx];
+        let pkt_type = (header >> 30) & 0x3;
 
-    fn get_or_compile_shaders(&mut self) -> Option<(Vec<u32>, Vec<u32>)> {
-        let vs_addr = self.get_shader_addr(SPI_SHADER_PGM_LO_VS, SPI_SHADER_PGM_HI_VS);
-        let ps_addr = self.get_shader_addr(SPI_SHADER_PGM_LO_PS, SPI_SHADER_PGM_HI_PS);
-        if vs_addr == 0 || ps_addr == 0 {
-            return None;
+        if pkt_type != 3 {
+            idx += 1;
+            continue;
         }
 
-        if !self.compiled_shaders.contains_key(&vs_addr) {
-            let spv = compile_rdna2_to_spirv(ShaderStage::Vertex, vs_addr as *const u32);
-            self.compiled_shaders.insert(vs_addr, spv);
-        }
-        if !self.compiled_shaders.contains_key(&ps_addr) {
-            let spv = compile_rdna2_to_spirv(ShaderStage::Fragment, ps_addr as *const u32);
-            self.compiled_shaders.insert(ps_addr, spv);
-        }
+        let count = ((header >> 16) & 0x3FFF) as usize;
+        let opcode = (header >> 8) & 0xFF;
+        let payload_start = idx + 1;
+        let next_idx = payload_start + count + 1;
 
-        Some((
-            self.compiled_shaders[&vs_addr].clone(),
-            self.compiled_shaders[&ps_addr].clone(),
-        ))
-    }
-
-    pub fn process_command_buffer(&mut self, cmd_ptr: *const u32, size_in_bytes: u32) {
-        if cmd_ptr.is_null() || size_in_bytes < 4 {
-            return;
+        if next_idx > stream.len() {
+            break;
         }
 
-        let dword_count = (size_in_bytes / 4) as usize;
-        let dwords = unsafe { std::slice::from_raw_parts(cmd_ptr, dword_count) };
-        let mut idx = 0;
+        let payload = &stream[payload_start..next_idx];
 
-        while idx < dwords.len() {
-            let header = dwords[idx];
-            let pkt_type = (header >> 30) & 0x3;
-
-            if pkt_type != 3 {
-                idx += 1;
-                continue;
+        match opcode {
+            IT_NOP | IT_EVENT_WRITE => {}
+            IT_INDEX_TYPE => {
+                if !payload.is_empty() {
+                    if let Ok(mut st) = GPU_STATE.lock() {
+                        st.index_is_u32 = (payload[0] & 0x1) != 0;
+                    }
+                }
             }
-
-            let count = ((header >> 16) & 0x3FFF) as usize;
-            let opcode = (header >> 8) & 0xFF;
-            let body_start = idx + 1;
-            let body_end = (body_start + count + 1).min(dwords.len());
-            let body = &dwords[body_start..body_end];
-
-            match opcode {
-                IT_NOP => {}
-                IT_SET_SH_REG => {
-                    if !body.is_empty() {
-                        let base_reg = 0x2C00 + (body[0] & 0xFFFF);
-                        for (i, &val) in body[1..].iter().enumerate() {
-                            self.sh_regs.insert(base_reg + i as u32, val);
-                        }
-                        self.refresh_ps_texture_descriptor();
-                    }
-                }
-                IT_SET_CONTEXT_REG => {
-                    if !body.is_empty() {
-                        let base_reg = 0xA000 + (body[0] & 0xFFFF);
-                        for (i, &val) in body[1..].iter().enumerate() {
-                            self.ctx_regs.insert(base_reg + i as u32, val);
+            IT_SET_CONTEXT_REG => {
+                if payload.len() >= 2 {
+                    let reg_offset = payload[0] & 0xFFFF;
+                    // CB_BLEND0_CONTROL (0x1E0) enables standard SrcAlpha/OneMinusSrcAlpha blending
+                    if reg_offset == 0x1E0 {
+                        if let Ok(mut st) = GPU_STATE.lock() {
+                            st.alpha_blend = (payload[1] & 0x1) != 0;
                         }
                     }
                 }
-                IT_SET_BASE => {
-                    if body.len() >= 3 {
-                        let lo = body[1] as usize;
-                        let hi = body[2] as usize;
-                        self.vertex_buffer_addr = (hi << 32) | lo;
+            }
+            IT_SET_SH_REG => {
+                if payload.len() >= 3 {
+                    let reg_offset = payload[0] & 0xFFFF;
+                    let addr = (((payload[2] as usize) & 0xFFFF) << 40) | ((payload[1] as usize) << 8);
+                    if let Ok(mut st) = GPU_STATE.lock() {
+                        match reg_offset {
+                            0x08 => st.ps_addr = addr,
+                            0x48 => st.vs_addr = addr,
+                            0x0C => {
+                                st.tex_addr = addr;
+                                if payload.len() >= 4 {
+                                    st.tex_width = (payload[3] & 0x3FFF) + 1;
+                                    st.tex_height = ((payload[3] >> 14) & 0x3FFF) + 1;
+                                }
+                            }
+                            _ => {}
+                        }
                     }
                 }
-                IT_WRITE_DATA => {
-                    if body.len() >= 19 {
+            }
+            IT_SET_BASE => {
+                if payload.len() >= 3 {
+                    let addr = ((payload[2] as usize) << 32) | (payload[1] as usize);
+                    if let Ok(mut st) = GPU_STATE.lock() {
+                        st.vb_addr = addr;
+                    }
+                }
+            }
+            IT_WRITE_DATA => {
+                if payload.len() >= 19 {
+                    if let Ok(mut st) = GPU_STATE.lock() {
                         for i in 0..16 {
-                            self.mvp_matrix[i] = f32::from_bits(body[3 + i]);
+                            st.mvp[i] = f32::from_bits(payload[3 + i]);
                         }
                     }
                 }
-                IT_DRAW_INDEX_AUTO => {
-                    let vertex_count = body.first().copied().unwrap_or(0);
-                    self.draw_count += 1;
-                    if let Some((vs_spv, ps_spv)) = self.get_or_compile_shaders() {
-                        video_out::submit_3d_draw(
-                            &vs_spv,
-                            &ps_spv,
-                            vertex_count,
-                            self.vertex_buffer_addr as *const f32,
-                            &self.mvp_matrix,
-                            self.bound_texture,
-                        );
-                    }
-                }
-                IT_DRAW_INDEX_2 => {
-                    let index_count = body.get(3).copied().unwrap_or(0);
-                    self.draw_count += 1;
-                    if let Some((vs_spv, ps_spv)) = self.get_or_compile_shaders() {
+            }
+            IT_DRAW_INDEX_2 => {
+                // payload: [max_size, index_addr_lo, index_addr_hi, index_count, draw_initiator]
+                if payload.len() >= 4 {
+                    let index_addr = ((payload[2] as usize) << 32) | (payload[1] as usize);
+                    let index_count = payload[3];
+                    if let Ok(st) = GPU_STATE.lock() {
+                        let vs_spv = compile_rdna2_to_spirv(ShaderStage::Vertex, st.vs_addr as *const u32);
+                        let ps_spv = compile_rdna2_to_spirv(ShaderStage::Fragment, st.ps_addr as *const u32);
+                        let tex = BoundTexture {
+                            addr: st.tex_addr,
+                            width: st.tex_width,
+                            height: st.tex_height,
+                        };
+                        let indexed = Some(IndexedDraw {
+                            index_count,
+                            index_addr,
+                            index_is_u32: st.index_is_u32,
+                        });
                         video_out::submit_3d_draw(
                             &vs_spv,
                             &ps_spv,
                             index_count,
-                            self.vertex_buffer_addr as *const f32,
-                            &self.mvp_matrix,
-                            self.bound_texture,
+                            st.vb_addr as *const f32,
+                            &st.mvp,
+                            tex,
+                            indexed,
+                            st.alpha_blend,
                         );
                     }
                 }
-                IT_EVENT_WRITE_EOP => {
-                    if body.len() >= 5 {
-                        let addr_lo = body[1] as usize;
-                        let addr_hi = (body[2] & 0xFFFF) as usize;
-                        let dst_addr = (addr_hi << 32) | addr_lo;
-                        let data_lo = body[3] as u64;
-                        let data_hi = body[4] as u64;
-                        let val = (data_hi << 32) | data_lo;
-                        if dst_addr >= 0x8_0000_0000 {
-                            unsafe {
-                                *(dst_addr as *mut u64) = val;
-                            }
-                        }
-                    }
-                }
-                _ => {}
             }
-
-            idx = body_end;
+            IT_DRAW_INDEX_AUTO => {
+                let vertex_count = payload.first().copied().unwrap_or(0);
+                if let Ok(st) = GPU_STATE.lock() {
+                    let vs_spv = compile_rdna2_to_spirv(ShaderStage::Vertex, st.vs_addr as *const u32);
+                    let ps_spv = compile_rdna2_to_spirv(ShaderStage::Fragment, st.ps_addr as *const u32);
+                    let tex = BoundTexture {
+                        addr: st.tex_addr,
+                        width: st.tex_width,
+                        height: st.tex_height,
+                    };
+                    video_out::submit_3d_draw(
+                        &vs_spv,
+                        &ps_spv,
+                        vertex_count,
+                        st.vb_addr as *const f32,
+                        &st.mvp,
+                        tex,
+                        None,
+                        st.alpha_blend,
+                    );
+                }
+            }
+            _ => {}
         }
+
+        idx = next_idx;
     }
 }
