@@ -57,21 +57,25 @@ fn build_launcher_entries(search_dir: Option<&Path>) -> (Vec<(String, String)>, 
     let _ = fs::create_dir_all("./games");
     let mut items: Vec<(String, String)> = Vec::new();
     let mut paths: Vec<String> = Vec::new();
-    let mut seen_keys: Vec<String> = Vec::new();
+    let mut recent_key: Option<String> = None;
 
     if let Ok(text) = fs::read_to_string("./save_data/recent_titles.txt") {
         if let Some(first_line) = text.lines().map(str::trim).find(|l| !l.is_empty() && !l.starts_with("--")) {
             let p = Path::new(first_line);
             if p.exists() {
-                let key = canonical_key(first_line);
                 let name = p.file_stem().and_then(|s| s.to_str()).unwrap_or("RECENT GAME").to_ascii_uppercase();
                 let ext = p.extension().and_then(|e| e.to_str()).unwrap_or("ELF").to_ascii_uppercase();
                 let kb = fs::metadata(p).map(|m| m.len() / 1024).unwrap_or(0);
                 items.push((name, format!("[RECENT] [{}] {} KB", ext, kb)));
                 paths.push(first_line.to_string());
-                seen_keys.push(key);
+                recent_key = Some(canonical_key(first_line));
             }
         }
+    }
+
+    if recent_key.is_none() {
+        items.push(("RECENT".to_string(), "[RECENT] EMPTY SLOT".to_string()));
+        paths.push("--empty-recent".to_string());
     }
 
     let candidates = if let Some(dir) = search_dir {
@@ -80,6 +84,7 @@ fn build_launcher_entries(search_dir: Option<&Path>) -> (Vec<(String, String)>, 
         loader::scan_ps5_binaries(&[Path::new("./games")])
     };
 
+    let mut seen_keys: Vec<String> = Vec::new();
     for path in &candidates {
         let path_str = path.to_string_lossy().into_owned();
         let key = canonical_key(&path_str);
@@ -99,7 +104,10 @@ fn build_launcher_entries(search_dir: Option<&Path>) -> (Vec<(String, String)>, 
     if let Ok(entries) = fs::read_dir("./save_data") {
         for entry in entries.flatten() {
             let p = entry.path();
-            if p.is_file() && p.file_name().and_then(|n| n.to_str()) != Some("recent_titles.txt") && p.file_name().and_then(|n| n.to_str()) != Some("profiles.txt") {
+            if p.is_file()
+                && p.file_name().and_then(|n| n.to_str()) != Some("recent_titles.txt")
+                && p.file_name().and_then(|n| n.to_str()) != Some("profiles.txt")
+            {
                 save_count += 1;
                 save_bytes += fs::metadata(&p).map(|m| m.len()).unwrap_or(0);
             }
@@ -391,6 +399,10 @@ fn run_graphical_title_picker(
                         }
                         continue;
                     }
+                    if paths[selected] == "--empty-recent" {
+                        gpu::hud::notify_save_activity("RECENT SLOT IS EMPTY");
+                        continue;
+                    }
                     if paths[selected] == "--profile" {
                         hle::net::cycle_local_profile();
                         items[selected].0 = format!("LOCAL PROFILE: {}", hle::net::current_profile_label());
@@ -414,6 +426,10 @@ fn run_graphical_title_picker(
                             record_recent_title(&chosen);
                             return Some(chosen);
                         }
+                        continue;
+                    }
+                    if paths[selected] == "--empty-recent" {
+                        gpu::hud::notify_save_activity("RECENT SLOT IS EMPTY");
                         continue;
                     }
                     if paths[selected] == "--profile" {
@@ -456,6 +472,10 @@ fn run_graphical_title_picker(
                             record_recent_title(&chosen);
                             return Some(chosen);
                         }
+                        continue;
+                    }
+                    if paths[selected] == "--empty-recent" {
+                        gpu::hud::notify_save_activity("RECENT SLOT IS EMPTY");
                         continue;
                     }
                     if paths[selected] == "--profile" {
@@ -550,27 +570,17 @@ fn run_graphical_title_picker(
                     if y >= 100.0 && y <= 330.0 && x >= 64.0 && x <= 930.0 {
                         let mut cur_x = 64.0f32 - scroll_pos;
                         for idx in 0..paths.len() {
-                            if paths[idx].starts_with("--") {
+                            if paths[idx].starts_with("--") && paths[idx] != "--empty-recent" {
                                 continue;
                             }
                             let size = if idx == selected { 216.0 } else { 152.0 };
                             if x >= cur_x && x <= cur_x + size {
-                                let title_name = items[idx].0.clone();
-                                if items[idx].1.contains("[RECENT]") {
+                                if idx == 0 {
                                     let _ = fs::remove_file("./save_data/recent_titles.txt");
-                                    gpu::hud::notify_save_activity(&format!("CLEARED RECENT: {}", title_name));
-                                } else {
-                                    let p = Path::new(&paths[idx]);
-                                    if p.starts_with("./games") || p.starts_with("games") {
-                                        let _ = fs::remove_file(p);
-                                    }
-                                    gpu::hud::notify_save_activity(&format!("REMOVED: {}", title_name));
+                                    items[0] = ("RECENT".to_string(), "[RECENT] EMPTY SLOT".to_string());
+                                    paths[0] = "--empty-recent".to_string();
+                                    gpu::hud::notify_save_activity("RECENT SLOT CLEARED");
                                 }
-                                let rebuilt = build_launcher_entries(search_dir);
-                                items = rebuilt.0;
-                                paths = rebuilt.1;
-                                selected = selected.min(paths.len().saturating_sub(1));
-                                scroll_pos = 0.0;
                                 break;
                             }
                             cur_x += size + 22.0;
@@ -610,6 +620,10 @@ fn run_graphical_title_picker(
                             record_recent_title(&chosen);
                             return Some(chosen);
                         }
+                        continue;
+                    }
+                    if paths[selected] == "--empty-recent" {
+                        gpu::hud::notify_save_activity("RECENT SLOT IS EMPTY");
                         continue;
                     }
                     if paths[selected] == "--profile" {
@@ -653,7 +667,9 @@ fn run_graphical_title_picker(
                             let size = if idx == selected { 216.0 } else { 152.0 };
                             if x >= cur_x && x <= cur_x + size {
                                 if idx == selected {
-                                    if paths[idx] == "--profile" {
+                                    if paths[idx] == "--empty-recent" {
+                                        gpu::hud::notify_save_activity("RECENT SLOT IS EMPTY");
+                                    } else if paths[idx] == "--profile" {
                                         hle::net::cycle_local_profile();
                                         items[idx].0 = format!("LOCAL PROFILE: {}", hle::net::current_profile_label());
                                         gpu::hud::notify_save_activity(&hle::net::current_profile_label());

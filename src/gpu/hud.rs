@@ -277,7 +277,7 @@ pub fn build_launcher_ui_vertices(
         68.0,
         bar_y + 4.0,
         1.45,
-        "[ENTER/CLICK]: PLAY   [RIGHT-CLICK TILE]: REMOVE/CLEAR   [E]: RENAME   [F11]: FULLSCREEN",
+        "[ENTER/CLICK]: PLAY   [RIGHT-CLICK RECENT]: CLEAR   [E]: RENAME   [F11]: FULLSCREEN",
         [0.72, 0.84, 0.98, 1.0],
     );
 
@@ -374,7 +374,9 @@ fn draw_hd_tile_artwork(
     }
 
     let active_user = crate::hle::net::current_profile_name();
-    let badge = if title.contains("PROFILE") || title.contains("TYPE NAME") {
+    let badge = if meta.contains("EMPTY SLOT") {
+        "RECENT"
+    } else if title.contains("PROFILE") || title.contains("TYPE NAME") {
         active_user.as_str()
     } else if title.contains("BREAKOUT") {
         "BREAKOUT"
