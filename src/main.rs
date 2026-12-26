@@ -509,29 +509,33 @@ fn run_graphical_title_picker(
                     is_fullscreen = !is_fullscreen;
                     let _ = window.set_fullscreen(is_fullscreen);
                 }
-                Event::MouseMotion { x, y, .. } => {
-                    let (_win_w, win_h) = window.size();
-                    let btn_y = (win_h as f32) - 153.0;
+                Event::MouseMotion { x, y, xrel, yrel, .. } => {
+                    if xrel.abs() < 0.5 && yrel.abs() < 0.5 {
+                        continue;
+                    }
+                    let (win_w, win_h) = window.size();
+                    let (px_w, px_h) = window.size_in_pixels();
+                    let sx = if win_w > 0 { (px_w as f32) / (win_w as f32) } else { 1.0 };
+                    let sy = if win_h > 0 { (px_h as f32) / (win_h as f32) } else { 1.0 };
+                    let mx = x * sx;
+                    let my = y * sy;
+                    let sw = px_w as f32;
+                    let sh = px_h as f32;
+
+                    let btn_y = sh - 153.0;
                     let is_save_mgr = items.get(selected).map(|(t, _)| t.contains("SAVEDATA")).unwrap_or(false);
                     let btn_w = if is_save_mgr { 230.0 } else { 190.0 };
 
-                    if y >= btn_y && y <= btn_y + 46.0 && x >= 68.0 && x <= 68.0 + btn_w {
+                    if my >= btn_y && my <= btn_y + 46.0 && mx >= 68.0 && mx <= 68.0 + btn_w {
                         focus_dots = false;
-                    } else if y >= btn_y && y <= btn_y + 46.0 && x >= 68.0 + btn_w + 18.0 && x <= 68.0 + btn_w + 72.0 {
+                    } else if my >= btn_y && my <= btn_y + 46.0 && mx >= 68.0 + btn_w + 18.0 && mx <= 68.0 + btn_w + 72.0 {
                         focus_dots = true;
-                    } else {
-                        let start_idx = scroll_offset;
-                        let mut cur_x = 64.0f32;
-                        for idx in start_idx..paths.len().min(start_idx + 6) {
-                            let is_sel = idx == selected;
-                            let size = if is_sel { 216.0 } else { 152.0 };
-                            let ty = if is_sel { 104.0 } else { 122.0 };
-                            if x >= cur_x && x <= cur_x + size && y >= ty && y <= ty + size {
-                                selected = idx;
-                                focus_dots = false;
-                                break;
-                            }
-                            cur_x += size + 22.0;
+                    } else if my >= 104.0 && my <= 320.0 && mx >= 64.0 && mx <= sw - 32.0 {
+                        let slot = ((mx - 64.0) / 184.0).floor() as usize;
+                        let target_idx = scroll_offset + slot;
+                        if target_idx < paths.len() && slot < 6 && target_idx != selected {
+                            selected = target_idx;
+                            focus_dots = false;
                         }
                     }
                 }
@@ -541,8 +545,11 @@ fn run_graphical_title_picker(
                     y,
                     ..
                 } => {
-                    let (_win_w, win_h) = window.size();
-                    let btn_y = (win_h as f32) - 153.0;
+                    let (win_w, win_h) = window.size();
+                    let (px_w, px_h) = window.size_in_pixels();
+                    let x = x * if win_w > 0 { (px_w as f32) / (win_w as f32) } else { 1.0 };
+                    let y = y * if win_h > 0 { (px_h as f32) / (win_h as f32) } else { 1.0 };
+                    let btn_y = (px_h as f32) - 153.0;
                     let is_save_mgr = items.get(selected).map(|(t, _)| t.contains("SAVEDATA")).unwrap_or(false);
                     let btn_w = if is_save_mgr { 230.0 } else { 190.0 };
 
