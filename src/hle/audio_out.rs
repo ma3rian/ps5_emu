@@ -39,7 +39,7 @@ impl AudioCallback<i16> for SdlAudioMixerCallback {
         let _ = stream.put_data_i16(&out);
     }
 }
-
+#[allow(dead_code)]
 struct SendAudioStream(AudioStreamWithCallback<SdlAudioMixerCallback>);
 unsafe impl Send for SendAudioStream {}
 
