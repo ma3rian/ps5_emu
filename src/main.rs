@@ -393,6 +393,18 @@ fn run_graphical_title_picker(
                         }
                         continue;
                     }
+                    if focus_dots {
+                        focus_dots = false;
+                        if paths.get(selected).map(|s| s == "--profile").unwrap_or(false) {
+                            items[selected].0 = "TYPE NAME: _".to_string();
+                            items[selected].1 = "[ENTER] SAVE   [ESC] CANCEL".to_string();
+                            editing_profile = Some(String::new());
+                        } else if let Some(chosen) = browse_for_ps5_binary() {
+                            record_recent_title(&chosen);
+                            return Some(chosen);
+                        }
+                        continue;
+                    }
                     if paths[selected] == "--profile" {
                         hle::net::cycle_local_profile();
                         items[selected].0 = format!("LOCAL PROFILE: {}", hle::net::current_profile_label());
@@ -404,6 +416,18 @@ fn run_graphical_title_picker(
                         items[selected].0 = format!("TYPE NAME: {}_", cur);
                         items[selected].1 = "[ENTER] SAVE   [ESC] CANCEL".to_string();
                         editing_profile = Some(cur);
+                        continue;
+                    }
+                    if focus_dots {
+                        focus_dots = false;
+                        if paths.get(selected).map(|s| s == "--profile").unwrap_or(false) {
+                            items[selected].0 = "TYPE NAME: _".to_string();
+                            items[selected].1 = "[ENTER] SAVE   [ESC] CANCEL".to_string();
+                            editing_profile = Some(String::new());
+                        } else if let Some(chosen) = browse_for_ps5_binary() {
+                            record_recent_title(&chosen);
+                            return Some(chosen);
+                        }
                         continue;
                     }
                     if paths[selected] == "--profile" {
@@ -434,6 +458,18 @@ fn run_graphical_title_picker(
                         items[selected].0 = format!("TYPE NAME: {}_", cur);
                         items[selected].1 = "[ENTER] SAVE   [ESC] CANCEL".to_string();
                         editing_profile = Some(cur);
+                        continue;
+                    }
+                    if focus_dots {
+                        focus_dots = false;
+                        if paths.get(selected).map(|s| s == "--profile").unwrap_or(false) {
+                            items[selected].0 = "TYPE NAME: _".to_string();
+                            items[selected].1 = "[ENTER] SAVE   [ESC] CANCEL".to_string();
+                            editing_profile = Some(String::new());
+                        } else if let Some(chosen) = browse_for_ps5_binary() {
+                            record_recent_title(&chosen);
+                            return Some(chosen);
+                        }
                         continue;
                     }
                     if paths[selected] == "--profile" {
@@ -497,7 +533,19 @@ fn run_graphical_title_picker(
                             return Some(chosen);
                         }
                     } else if y >= btn_y && y <= btn_y + 52.0 && x >= 65.0 && x <= 68.0 + btn_w {
-                        if paths[selected] == "--profile" {
+                        if focus_dots {
+                        focus_dots = false;
+                        if paths.get(selected).map(|s| s == "--profile").unwrap_or(false) {
+                            items[selected].0 = "TYPE NAME: _".to_string();
+                            items[selected].1 = "[ENTER] SAVE   [ESC] CANCEL".to_string();
+                            editing_profile = Some(String::new());
+                        } else if let Some(chosen) = browse_for_ps5_binary() {
+                            record_recent_title(&chosen);
+                            return Some(chosen);
+                        }
+                        continue;
+                    }
+                    if paths[selected] == "--profile" {
                             hle::net::cycle_local_profile();
                             items[selected].0 = format!("LOCAL PROFILE: {}", hle::net::current_profile_label());
                             gpu::hud::notify_save_activity(&hle::net::current_profile_label());
