@@ -57,6 +57,23 @@ pub fn request_screenshot() {
     }
 }
 
+pub fn submit_compute_dispatch(
+    cs_spirv: &[u32],
+    dim_x: u32,
+    dim_y: u32,
+    dim_z: u32,
+    buf_ptr: *mut u8,
+    byte_len: usize,
+) {
+    if let Some(lock) = VIDEO_STATE.get() {
+        if let Ok(state) = lock.lock() {
+            if let Some(ref presenter) = state.presenter {
+                presenter.dispatch_compute_spirv(cs_spirv, dim_x, dim_y, dim_z, buf_ptr, byte_len);
+            }
+        }
+    }
+}
+
 pub fn render_launcher_frame(items: &[(String, String)], selected_idx: usize) {
     if let Some(lock) = VIDEO_STATE.get() {
         if let Ok(state) = lock.lock() {

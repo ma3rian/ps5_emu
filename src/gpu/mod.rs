@@ -68,6 +68,7 @@ pub struct VulkanPresenter {
     render_finished_sem: vk::Semaphore,
     in_flight_fence: vk::Fence,
     pipeline_cache: Mutex<HashMap<(u64, u64, bool), (vk::Pipeline, vk::PipelineLayout)>>,
+    compute_cache: Mutex<HashMap<u64, (vk::Pipeline, vk::PipelineLayout)>>,
 }
 
 unsafe impl Send for VulkanPresenter {}
@@ -199,7 +200,6 @@ impl VulkanPresenter {
             depth_image_view,
         })
     }
-
     fn recreate_swapchain_internal(&self, new_width: u32, new_height: u32, vsync: bool) {
         unsafe {
             let _ = self.device.wait_for_fences(&[self.in_flight_fence], true, 100_000_000);
@@ -397,6 +397,111 @@ impl VulkanPresenter {
         ];
         self.draw_ui_quads_internal(&vs_spv, &ps_spv, vcount, verts.as_ptr(), &identity);
     }
+
+    pub fn dispatch_compute_spirv(
+        &self,
+        cs_spirv: &[u32],
+        dim_x: u32,
+        dim_y: u32,
+        dim_z: u32,
+        buf_ptr: *mut u8,
+        byte_len: usize,
+    ) {
+        if cs_spirv.is_empty() || byte_len == 0 {
+            return;
+        }
+        let mut h = DefaultHasher::new();
+        cs_spirv.hash(&mut h);
+        let cs_hash = h.finish();
+
+        unsafe {
+            let _ = self.device.wait_for_fences(&[self.in_flight_fence], true, 100_000_000);
+            let _ = self.device.queue_wait_idle(self.graphics_queue);
+
+            let (comp_pipe, comp_layout) = {
+                let mut cache = self.compute_cache.lock().unwrap();
+                if let Some(&cached) = cache.get(&cs_hash) {
+                    cached
+                } else {
+                    let cs_mod = self
+                        .device
+                        .create_shader_module(&vk::ShaderModuleCreateInfo::default().code(cs_spirv), None)
+                        .unwrap();
+                    let stage = vk::PipelineShaderStageCreateInfo::default()
+                        .stage(vk::ShaderStageFlags::COMPUTE)
+                        .module(cs_mod)
+                        .name(c"main");
+                    let set_layouts = [self.descriptor_set_layout];
+                    let layout = self
+                        .device
+                        .create_pipeline_layout(
+                            &vk::PipelineLayoutCreateInfo::default().set_layouts(&set_layouts),
+                            None,
+                        )
+                        .unwrap();
+                    let info = [vk::ComputePipelineCreateInfo::default()
+                        .stage(stage)
+                        .layout(layout)];
+                    let pipe = self
+                        .device
+                        .create_compute_pipelines(vk::PipelineCache::null(), &info, None)
+                        .unwrap()[0];
+                    self.device.destroy_shader_module(cs_mod, None);
+                    println!("[Vulkan 1.4] Compiled & cached compute pipeline ({:#x})", cs_hash);
+                    cache.insert(cs_hash, (pipe, layout));
+                    (pipe, layout)
+                }
+            };
+
+            let copy_len = byte_len.min(3840 * 2160 * 4);
+            if !buf_ptr.is_null() {
+                ptr::copy_nonoverlapping(buf_ptr, self.staging_mapped, copy_len);
+            }
+
+            let buf_info = [vk::DescriptorBufferInfo {
+                buffer: self.staging_buffer,
+                offset: 0,
+                range: copy_len as vk::DeviceSize,
+            }];
+            let write_ds = [vk::WriteDescriptorSet::default()
+                .dst_set(self.descriptor_set)
+                .dst_binding(1)
+                .descriptor_type(vk::DescriptorType::STORAGE_BUFFER)
+                .buffer_info(&buf_info)];
+            self.device.update_descriptor_sets(&write_ds, &[]);
+
+            let cmd = self.command_buffer;
+            let _ = self.device.reset_command_buffer(cmd, vk::CommandBufferResetFlags::empty());
+            let _ = self.device.begin_command_buffer(
+                cmd,
+                &vk::CommandBufferBeginInfo::default().flags(vk::CommandBufferUsageFlags::ONE_TIME_SUBMIT),
+            );
+            self.device.cmd_bind_pipeline(cmd, vk::PipelineBindPoint::COMPUTE, comp_pipe);
+            self.device.cmd_bind_descriptor_sets(
+                cmd,
+                vk::PipelineBindPoint::COMPUTE,
+                comp_layout,
+                0,
+                &[self.descriptor_set],
+                &[],
+            );
+            self.device.cmd_dispatch(cmd, dim_x, dim_y, dim_z);
+            let _ = self.device.end_command_buffer(cmd);
+
+            let cmds = [cmd];
+            let _ = self.device.queue_submit(
+                self.graphics_queue,
+                &[vk::SubmitInfo::default().command_buffers(&cmds)],
+                vk::Fence::null(),
+            );
+            let _ = self.device.queue_wait_idle(self.graphics_queue);
+
+            if !buf_ptr.is_null() {
+                ptr::copy_nonoverlapping(self.staging_mapped, buf_ptr, copy_len);
+            }
+        }
+    }
+
     pub fn new(window: &Window) -> Result<Self, Box<dyn std::error::Error>> {
         unsafe {
             let entry = Entry::load()?;
@@ -486,18 +591,31 @@ impl VulkanPresenter {
                 vk::SwapchainKHR::null(),
             )?;
             let mem_props = instance.get_physical_device_memory_properties(pdevice);
-            let bindings = [vk::DescriptorSetLayoutBinding::default()
-                .binding(0)
-                .descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER)
-                .descriptor_count(1)
-                .stage_flags(vk::ShaderStageFlags::FRAGMENT)];
+            let bindings = [
+                vk::DescriptorSetLayoutBinding::default()
+                    .binding(0)
+                    .descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER)
+                    .descriptor_count(1)
+                    .stage_flags(vk::ShaderStageFlags::FRAGMENT),
+                vk::DescriptorSetLayoutBinding::default()
+                    .binding(1)
+                    .descriptor_type(vk::DescriptorType::STORAGE_BUFFER)
+                    .descriptor_count(1)
+                    .stage_flags(vk::ShaderStageFlags::COMPUTE),
+            ];
             let dsl_info = vk::DescriptorSetLayoutCreateInfo::default().bindings(&bindings);
             let descriptor_set_layout = device.create_descriptor_set_layout(&dsl_info, None)?;
 
-            let pool_sizes = [vk::DescriptorPoolSize {
-                ty: vk::DescriptorType::COMBINED_IMAGE_SAMPLER,
-                descriptor_count: 1,
-            }];
+            let pool_sizes = [
+                vk::DescriptorPoolSize {
+                    ty: vk::DescriptorType::COMBINED_IMAGE_SAMPLER,
+                    descriptor_count: 1,
+                },
+                vk::DescriptorPoolSize {
+                    ty: vk::DescriptorType::STORAGE_BUFFER,
+                    descriptor_count: 1,
+                },
+            ];
             let dp_info = vk::DescriptorPoolCreateInfo::default()
                 .max_sets(1)
                 .pool_sizes(&pool_sizes);
@@ -518,7 +636,8 @@ impl VulkanPresenter {
                     vk::BufferUsageFlags::TRANSFER_SRC
                         | vk::BufferUsageFlags::TRANSFER_DST
                         | vk::BufferUsageFlags::VERTEX_BUFFER
-                        | vk::BufferUsageFlags::INDEX_BUFFER,
+                        | vk::BufferUsageFlags::INDEX_BUFFER
+                        | vk::BufferUsageFlags::STORAGE_BUFFER,
                 )
                 .sharing_mode(vk::SharingMode::EXCLUSIVE);
             let staging_buffer = device.create_buffer(&buf_info, None)?;
@@ -666,6 +785,7 @@ impl VulkanPresenter {
                 render_finished_sem,
                 in_flight_fence,
                 pipeline_cache: Mutex::new(HashMap::new()),
+                compute_cache: Mutex::new(HashMap::new()),
             })
         }
     }

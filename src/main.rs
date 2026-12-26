@@ -6,6 +6,7 @@ mod syscall;
 
 use goblin::elf::{program_header::*, Elf};
 use sdl3::event::{Event, WindowEvent};
+use sdl3::gamepad::Button;
 use sdl3::keyboard::{Keycode, Mod};
 use sdl3::mouse::MouseButton;
 use std::arch::asm;
@@ -132,13 +133,21 @@ fn run_graphical_title_picker(
     loop {
         for event in event_pump.poll_iter() {
             match event {
-                Event::Quit { .. } => return None,
+                Event::Quit { .. } => unsafe { libc::_exit(0); },
                 Event::KeyDown {
                     keycode: Some(Keycode::Escape),
+                    ..
+                }
+                | Event::GamepadButtonDown {
+                    button: Button::East,
                     ..
                 } => return None,
                 Event::KeyDown {
                     keycode: Some(Keycode::Up | Keycode::W),
+                    ..
+                }
+                | Event::GamepadButtonDown {
+                    button: Button::DPadUp,
                     ..
                 } => {
                     selected = if selected == 0 { paths.len() - 1 } else { selected - 1 };
@@ -146,8 +155,18 @@ fn run_graphical_title_picker(
                 Event::KeyDown {
                     keycode: Some(Keycode::Down | Keycode::S),
                     ..
+                }
+                | Event::GamepadButtonDown {
+                    button: Button::DPadDown,
+                    ..
                 } => {
                     selected = (selected + 1) % paths.len();
+                }
+                Event::GamepadButtonDown {
+                    button: Button::South,
+                    ..
+                } => {
+                    return Some(paths[selected].clone());
                 }
                 Event::KeyDown {
                     keycode: Some(Keycode::Return | Keycode::Space),
@@ -474,5 +493,4 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
         thread::sleep(Duration::from_millis(8));
     }
-    
 }

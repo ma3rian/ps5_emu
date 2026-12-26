@@ -3,6 +3,7 @@ use crate::hle::video_out;
 use std::sync::Mutex;
 
 const IT_NOP: u32 = 0x10;
+const IT_DISPATCH_DIRECT: u32 = 0x15;
 const IT_SET_BASE: u32 = 0x79;
 const IT_INDEX_TYPE: u32 = 0x2A;
 const IT_DRAW_INDEX_2: u32 = 0x27;
@@ -29,7 +30,10 @@ pub struct IndexedDraw {
 struct GpuRegisterState {
     ps_addr: usize,
     vs_addr: usize,
+    cs_addr: usize,
     vb_addr: usize,
+    cs_buf_addr: usize,
+    cs_buf_bytes: usize,
     tex_addr: usize,
     tex_width: u32,
     tex_height: u32,
@@ -41,7 +45,10 @@ struct GpuRegisterState {
 static GPU_STATE: Mutex<GpuRegisterState> = Mutex::new(GpuRegisterState {
     ps_addr: 0,
     vs_addr: 0,
+    cs_addr: 0,
     vb_addr: 0,
+    cs_buf_addr: 0,
+    cs_buf_bytes: 0,
     tex_addr: 0,
     tex_width: 0,
     tex_height: 0,
@@ -96,7 +103,6 @@ pub fn process_pm4_command_buffer(dcb_ptr: *const u32, size_bytes: u32) {
             IT_SET_CONTEXT_REG => {
                 if payload.len() >= 2 {
                     let reg_offset = payload[0] & 0xFFFF;
-                    // CB_BLEND0_CONTROL (0x1E0) enables standard SrcAlpha/OneMinusSrcAlpha blending
                     if reg_offset == 0x1E0 {
                         if let Ok(mut st) = GPU_STATE.lock() {
                             st.alpha_blend = (payload[1] & 0x1) != 0;
@@ -112,12 +118,17 @@ pub fn process_pm4_command_buffer(dcb_ptr: *const u32, size_bytes: u32) {
                         match reg_offset {
                             0x08 => st.ps_addr = addr,
                             0x48 => st.vs_addr = addr,
+                            0x20C => st.cs_addr = addr,
                             0x0C => {
                                 st.tex_addr = addr;
                                 if payload.len() >= 4 {
                                     st.tex_width = (payload[3] & 0x3FFF) + 1;
                                     st.tex_height = ((payload[3] >> 14) & 0x3FFF) + 1;
                                 }
+                            }
+                            0x210 => {
+                                st.cs_buf_addr = ((payload[2] as usize) << 32) | (payload[1] as usize);
+                                st.cs_buf_bytes = if payload.len() >= 4 { payload[3] as usize } else { 256 };
                             }
                             _ => {}
                         }
@@ -141,8 +152,31 @@ pub fn process_pm4_command_buffer(dcb_ptr: *const u32, size_bytes: u32) {
                     }
                 }
             }
+            IT_DISPATCH_DIRECT => {
+                // payload: [dim_x, dim_y, dim_z, dispatch_initiator]
+                if payload.len() >= 3 {
+                    let dim_x = payload[0].max(1);
+                    let dim_y = payload[1].max(1);
+                    let dim_z = payload[2].max(1);
+                    if let Ok(st) = GPU_STATE.lock() {
+                        let cs_spv = compile_rdna2_to_spirv(ShaderStage::Compute, st.cs_addr as *const u32);
+                        let byte_len = if st.cs_buf_bytes > 0 {
+                            st.cs_buf_bytes
+                        } else {
+                            (dim_x * dim_y * dim_z * 64 * 4) as usize
+                        };
+                        video_out::submit_compute_dispatch(
+                            &cs_spv,
+                            dim_x,
+                            dim_y,
+                            dim_z,
+                            st.cs_buf_addr as *mut u8,
+                            byte_len,
+                        );
+                    }
+                }
+            }
             IT_DRAW_INDEX_2 => {
-                // payload: [max_size, index_addr_lo, index_addr_hi, index_count, draw_initiator]
                 if payload.len() >= 4 {
                     let index_addr = ((payload[2] as usize) << 32) | (payload[1] as usize);
                     let index_count = payload[3];
