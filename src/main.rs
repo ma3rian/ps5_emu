@@ -297,7 +297,7 @@ fn run_graphical_title_picker(
                     continue;
                 }
                 match event {
-                    Event::Quit { .. } => std::process::exit(0);,
+                    Event::Quit { .. } => std::process::exit(0),
                     Event::KeyDown { keycode: Some(Keycode::Escape), repeat: false, .. }
 
                     | Event::GamepadButtonDown { button: Button::East | Button::Guide, .. } => { keymap_open = false; }
@@ -368,7 +368,7 @@ fn run_graphical_title_picker(
             if calib_open {
                 let mut act_cal = false;
                 match event {
-                    Event::Quit { .. } => std::process::exit(0);,
+                    Event::Quit { .. } => std::process::exit(0),
                     Event::GamepadAdded { which, .. } => {
                         if let Some(ref sub) = gp_subsys {
                             if let Ok(gp) = sub.open(which) {
@@ -489,7 +489,7 @@ fn run_graphical_title_picker(
                 }
                 let mut act_g = false;
                 match event {
-                    Event::Quit { .. } => std::process::exit(0);,
+                    Event::Quit { .. } => std::process::exit(0),
                     Event::KeyDown { keycode: Some(Keycode::Escape), repeat: false, .. }
 
                     | Event::GamepadButtonDown { button: Button::East | Button::Guide | Button::Start, .. } => { gear_open = false; }
@@ -572,7 +572,7 @@ fn run_graphical_title_picker(
             if menu_open {
                 let mut activate_menu = false;
                 match event {
-                    Event::Quit { .. } => std::process::exit(0);,
+                    Event::Quit { .. } => std::process::exit(0),
                     Event::KeyDown { keycode: Some(Keycode::Escape), repeat: false, .. }
 
                     | Event::GamepadButtonDown { button: Button::East | Button::Guide | Button::Start, .. } => {
@@ -619,7 +619,7 @@ fn run_graphical_title_picker(
                             keymap_idx = 0;
                             keymap_waiting = false;
                         }
-                        2 => std::process::exit(0);,
+                        2 => std::process::exit(0),
                         _ => {}
                     }
                 }
@@ -627,7 +627,7 @@ fn run_graphical_title_picker(
             }
             if let Some(ref mut buf) = editing_profile {
             match event {
-                    Event::Quit { .. } => std::process::exit(0);,
+                    Event::Quit { .. } => std::process::exit(0),
                     Event::KeyDown { keycode: Some(Keycode::Escape), .. } => {
                         editing_profile = None;
                         for i in 0..paths.len() {
@@ -688,7 +688,7 @@ fn run_graphical_title_picker(
                 continue;
             }
             match event {
-                Event::Quit { .. } => std::process::exit(0);,
+                Event::Quit { .. } => std::process::exit(0),
                 Event::KeyDown {
                     keycode: Some(Keycode::Escape),
                     repeat: false,
@@ -1444,7 +1444,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     loop {
         for event in event_pump.poll_iter() {
             match event {
-                Event::Quit { .. } => std::process::exit(0);,
+                Event::Quit { .. } => std::process::exit(0),
                 Event::KeyDown {
                     keycode: Some(Keycode::F1 | Keycode::Tab),
                     repeat: false,
