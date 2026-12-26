@@ -225,6 +225,7 @@ fn run_graphical_title_picker(
     let mut frames_shown: u32 = 0;
     let mut editing_profile: Option<String> = None;
     let mut focus_dots = false;
+    let mut scroll_offset: usize = 0;
 
     loop {
         for event in event_pump.poll_iter() {
@@ -343,6 +344,7 @@ fn run_graphical_title_picker(
                     ..
                 } => {
                     selected = if selected == 0 { paths.len() - 1 } else { selected - 1 };
+                    if selected < scroll_offset { scroll_offset = selected; } else if selected >= scroll_offset + 5 { scroll_offset = selected.saturating_sub(4); }
                 }
                 Event::KeyDown {
                     keycode: Some(Keycode::Right | Keycode::D),
@@ -353,6 +355,7 @@ fn run_graphical_title_picker(
                     ..
                 } => {
                     selected = (selected + 1) % paths.len();
+                    if selected < scroll_offset { scroll_offset = selected; } else if selected >= scroll_offset + 5 { scroll_offset = selected.saturating_sub(4); }
                 }
                 Event::KeyDown {
                     keycode: Some(Keycode::Delete | Keycode::Backspace),
@@ -517,7 +520,7 @@ fn run_graphical_title_picker(
                     } else if y >= btn_y && y <= btn_y + 46.0 && x >= 68.0 + btn_w + 18.0 && x <= 68.0 + btn_w + 72.0 {
                         focus_dots = true;
                     } else {
-                        let start_idx = selected.saturating_sub(1);
+                        let start_idx = scroll_offset;
                         let mut cur_x = 64.0f32;
                         for idx in start_idx..paths.len().min(start_idx + 6) {
                             let is_sel = idx == selected;
@@ -580,7 +583,7 @@ fn run_graphical_title_picker(
                             return Some(paths[selected].clone());
                         }
                     } else if y >= 100.0 && y <= 330.0 && x >= 64.0 {
-                        let start_idx = selected.saturating_sub(1);
+                        let start_idx = scroll_offset;
                         let mut cur_x = 64.0f32;
                         for idx in start_idx..paths.len().min(start_idx + 6) {
                             let size = if idx == selected { 216.0 } else { 152.0 };
@@ -621,7 +624,7 @@ fn run_graphical_title_picker(
             }
         }
 
-        hle::video_out::render_launcher_frame(&items, selected, focus_dots);
+        hle::video_out::render_launcher_frame(&items, selected, scroll_offset, focus_dots);
         frames_shown = frames_shown.saturating_add(1);
         thread::sleep(Duration::from_millis(16));
     }

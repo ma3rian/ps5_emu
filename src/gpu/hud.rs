@@ -119,6 +119,7 @@ pub fn build_launcher_ui_vertices(
     screen_h: f32,
     items: &[(String, String)],
     selected_idx: usize,
+    scroll_offset: usize,
     focus_dots: bool,
 ) -> Vec<f32> {
     let mut verts: Vec<f32> = Vec::with_capacity(48000 * 8);
@@ -176,7 +177,7 @@ pub fn build_launcher_ui_vertices(
     let sel_size = 216.0;
     let norm_size = 152.0;
     let gap = 22.0;
-    let start_idx = selected_idx.saturating_sub(1);
+    let start_idx = scroll_offset;
 
     let mut cur_x = base_x;
     for (idx, (title, meta)) in items.iter().enumerate().skip(start_idx).take(6) {
