@@ -13,10 +13,12 @@ static SECCOMP_INSTALLED: AtomicBool = AtomicBool::new(false);
 const ARCH_SET_FS: usize = 0x1002;
 const ARCH_GET_FS: usize = 0x1003;
 
+#[cfg(unix)]
 pub unsafe fn set_fs_base(addr: usize) {
     libc::syscall(libc::SYS_arch_prctl, ARCH_SET_FS, addr);
 }
 
+#[cfg(unix)]
 pub unsafe fn get_fs_base() -> usize {
     let mut base: usize = 0;
     libc::syscall(libc::SYS_arch_prctl, ARCH_GET_FS, &mut base as *mut usize);
@@ -65,7 +67,7 @@ impl Drop for HostFsGuard {
     }
 }
 
-pub fn translate_ps5_path(guest_path: *const libc::c_char) -> Option<String> {
+pub fn translate_ps5_path(guest_path: *const std::os::raw::c_char) -> Option<String> {
     if guest_path.is_null() {
         return None;
     }
@@ -81,6 +83,7 @@ pub fn translate_ps5_path(guest_path: *const libc::c_char) -> Option<String> {
     }
 }
 
+#[cfg(unix)]
 extern "C" fn sigsys_handler(_sig: libc::c_int, info: *mut libc::siginfo_t, ucontext: *mut libc::c_void) {
     let _guard = HostFsGuard::enter();
     if info.is_null() || ucontext.is_null() {
@@ -191,5 +194,97 @@ pub fn install_guest_seccomp() {
             panic!("Failed to install seccomp-bpf filter: {}", std::io::Error::last_os_error());
         }
         let _ = asm!("nop");
+    }
+}
+
+#[cfg(target_os = "windows")]
+mod win_sys {
+    use super::*;
+    use std::os::raw::c_char;
+
+    #[repr(C)]
+    struct ExceptionRecord {
+        exception_code: u32,
+        exception_flags: u32,
+        exception_record: *mut ExceptionRecord,
+        exception_address: *mut std::ffi::c_void,
+        number_parameters: u32,
+        exception_information: [usize; 15],
+    }
+
+    #[repr(C)]
+    struct Context64 {
+        p1_home: u64, p2_home: u64, p3_home: u64, p4_home: u64, p5_home: u64, p6_home: u64,
+        context_flags: u32, mx_csr: u32,
+        seg_cs: u16, seg_ds: u16, seg_es: u16, seg_fs: u16, seg_gs: u16, seg_ss: u16,
+        eflags: u32,
+        dr0: u64, dr1: u64, dr2: u64, dr3: u64, dr6: u64, dr7: u64,
+        rax: u64, rcx: u64, rdx: u64, rbx: u64, rsp: u64, rbp: u64, rsi: u64, rdi: u64,
+        r8: u64, r9: u64, r10: u64, r11: u64, r12: u64, r13: u64, r14: u64, r15: u64,
+        rip: u64,
+    }
+
+    #[repr(C)]
+    struct ExceptionPointers {
+        exception_record: *mut ExceptionRecord,
+        context_record: *mut Context64,
+    }
+
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn AddVectoredExceptionHandler(first: u32, handler: unsafe extern "system" fn(*mut ExceptionPointers) -> i32) -> *mut std::ffi::c_void;
+    }
+
+    unsafe extern "system" fn veh_syscall_handler(ep: *mut ExceptionPointers) -> i32 {
+        let rec = &*(*ep).exception_record;
+        if rec.exception_code != 0xC000_0096 {
+            return 0;
+        }
+        let ctx = &mut *(*ep).context_record;
+        let ip = ctx.rip as *const u8;
+        if *ip == 0x0F && *ip.add(1) == 0x05 {
+            ctx.rip += 2;
+            let sys_num = ctx.rax as i64;
+            let arg1 = ctx.rdi as usize;
+            let arg2 = ctx.rsi as usize;
+            let arg3 = ctx.rdx as usize;
+            match sys_num {
+                1 => std::process::exit(arg1 as i32),
+                4 => {
+                    if arg1 == 1 || arg1 == 2 {
+                        let slice = std::slice::from_raw_parts(arg2 as *const u8, arg3);
+                        let _ = std::io::Write::write_all(&mut std::io::stdout(), slice);
+                    }
+                    ctx.rax = arg3 as u64;
+                    ctx.eflags &= !1;
+                }
+                20 => {
+                    ctx.rax = crate::win32_shim::GetCurrentProcessId() as u64;
+                    ctx.eflags &= !1;
+                }
+                591 => {
+                    if let Ok(sym) = CStr::from_ptr(arg2 as *const c_char).to_str() {
+                        if let Some(addr) = global_registry().lock().unwrap().get(sym).copied() {
+                            *(arg3 as *mut usize) = addr;
+                            ctx.rax = 0;
+                            ctx.eflags &= !1;
+                            return -1;
+                        }
+                    }
+                    ctx.rax = 22;
+                    ctx.eflags |= 1;
+                }
+                _ => {
+                    ctx.rax = 0;
+                    ctx.eflags &= !1;
+                }
+            }
+            return -1;
+        }
+        0
+    }
+
+    pub unsafe fn install_windows_veh() {
+        AddVectoredExceptionHandler(1, veh_syscall_handler);
     }
 }

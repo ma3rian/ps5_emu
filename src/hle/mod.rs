@@ -56,15 +56,15 @@ extern "C" fn hle_getargc() -> i32 {
     1
 }
 
-extern "C" fn hle_getargv() -> *const *const libc::c_char {
+extern "C" fn hle_getargv() -> *const *const std::os::raw::c_char {
     static mut ARGV: (usize, usize) = (0, 0);
     unsafe {
         ARGV.0 = &raw const CRT_GLOBALS.progname_buf as usize;
-        &raw const ARGV.0 as *const *const libc::c_char
+        &raw const ARGV.0 as *const *const std::os::raw::c_char
     }
 }
 
-extern "C" fn hle_puts(s: *const libc::c_char) -> i32 {
+extern "C" fn hle_puts(s: *const std::os::raw::c_char) -> i32 {
     let _guard = HostFsGuard::enter();
     if !s.is_null() {
         unsafe {
@@ -76,7 +76,7 @@ extern "C" fn hle_puts(s: *const libc::c_char) -> i32 {
     0
 }
 
-extern "C" fn hle_printf(fmt: *const libc::c_char, a1: usize, a2: usize, a3: usize) -> i32 {
+extern "C" fn hle_printf(fmt: *const std::os::raw::c_char, a1: usize, a2: usize, a3: usize) -> i32 {
     let _guard = HostFsGuard::enter();
     if !fmt.is_null() {
         unsafe {
@@ -84,7 +84,7 @@ extern "C" fn hle_printf(fmt: *const libc::c_char, a1: usize, a2: usize, a3: usi
                 let rendered = text
                     .replacen("%s", &{
                         if a1 > 0x1000 {
-                            CStr::from_ptr(a1 as *const libc::c_char).to_string_lossy().into_owned()
+                            CStr::from_ptr(a1 as *const std::os::raw::c_char).to_string_lossy().into_owned()
                         } else {
                             "(null)".to_string()
                         }
@@ -103,10 +103,10 @@ extern "C" fn hle_printf(fmt: *const libc::c_char, a1: usize, a2: usize, a3: usi
 extern "C" fn hle_exit(code: i32) -> ! {
     let _guard = HostFsGuard::enter();
     println!("\n[PS5 CRT] exit({}) called by payload.", code);
-    unsafe { libc::_exit(code) }
+    unsafe { std::process::exit(code) }
 }
 
-extern "C" fn sce_kernel_debug_out_text(_channel: i32, text: *const libc::c_char) -> i32 {
+extern "C" fn sce_kernel_debug_out_text(_channel: i32, text: *const std::os::raw::c_char) -> i32 {
     let _guard = HostFsGuard::enter();
     if !text.is_null() {
         unsafe {
@@ -121,7 +121,7 @@ extern "C" fn sce_kernel_debug_out_text(_channel: i32, text: *const libc::c_char
 extern "C" fn sce_kernel_usleep(microseconds: u32) -> i32 {
     let _guard = HostFsGuard::enter();
     unsafe {
-        libc::usleep(microseconds);
+        std::thread::sleep(std::time::Duration::from_micros(microseconds as u64));
     }
     0
 }

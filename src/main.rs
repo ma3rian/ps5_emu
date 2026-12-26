@@ -161,6 +161,9 @@ fn elf_flags_to_prot(p_flags: u32) -> i32 {
     prot
 }
 
+#[cfg(target_os = "windows")]
+fn run_guest_video_demo() {}
+#[cfg(unix)]
 fn run_guest_video_demo() {
     let width: u32 = 1280;
     let height: u32 = 720;
@@ -1334,14 +1337,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     ptr::copy_nonoverlapping(binary_data.as_ptr().add(file_offset), seg_vaddr as *mut u8, file_size);
                 }
 
-                let prot = elf_flags_to_prot(ph.p_flags) | libc::PROT_WRITE;
-                if libc::mprotect(mapped, map_len, prot) != 0 {
+                #[cfg(unix)]
+                { let prot = elf_flags_to_prot(ph.p_flags) | libc::PROT_WRITE; if libc::mprotect(mapped, map_len, prot) != 0 { return Err("mprotect failed".into()); } }
+                if false {
                     panic!("mprotect failed: {}", std::io::Error::last_os_error());
                 }
             }
         }
 
         let tls_base = unsafe {
+            #[cfg(unix)]
             let tls_mem = libc::mmap(
                 GUEST_TLS_ADDR as *mut libc::c_void,
                 GUEST_TLS_SIZE,
@@ -1353,6 +1358,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             if tls_mem == libc::MAP_FAILED {
                 panic!("Failed to allocate guest TLS block");
             }
+            #[cfg(target_os = "windows")]
+            let tls_mem = win32_shim::win_alloc_fixed(GUEST_TLS_ADDR, 0x100000, false).unwrap_or(std::ptr::null_mut());
 
             let mut tcb_addr = GUEST_TLS_ADDR;
             if let Some(tls_ph) = elf.program_headers.iter().find(|ph| ph.p_type == PT_TLS) {
@@ -1370,6 +1377,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
         dynlib::link_sce_dynlib(&elf, &binary_data, base_addr);
         let payload_args_ptr = unsafe {
+            #[cfg(unix)]
             let stack_mem = libc::mmap(
                 GUEST_STACK_ADDR as *mut libc::c_void,
                 GUEST_STACK_SIZE,
@@ -1381,7 +1389,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             if stack_mem == libc::MAP_FAILED {
                 panic!("Failed to allocate guest stack");
             }
+            #[cfg(target_os = "windows")]
+            let stack_mem = win32_shim::win_alloc_fixed(GUEST_STACK_ADDR, 0x100000, false).unwrap_or(std::ptr::null_mut());
 
+            #[cfg(unix)]
             let stub_mem = libc::mmap(
                 syscall::GUEST_DLSYM_STUB_ADDR as *mut libc::c_void,
                 PAGE_SIZE,
@@ -1393,6 +1404,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             if stub_mem == libc::MAP_FAILED {
                 panic!("Failed to allocate guest dlsym stub");
             }
+            #[cfg(target_os = "windows")]
+            let stub_mem = win32_shim::win_alloc_fixed(syscall::GUEST_DLSYM_STUB_ADDR, 0x100000, true).unwrap_or(std::ptr::null_mut());
             let stub_bytes: [u8; 13] = [
                 0xb8, 0x4f, 0x02, 0x00, 0x00,
                 0x49, 0x89, 0xca,

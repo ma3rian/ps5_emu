@@ -20,6 +20,9 @@ fn sockets() -> &'static Mutex<HashMap<i32, i32>> {
     SOCKET_MAP.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
+#[cfg(unix)]
+mod os_net {
+    use super::*;
 fn to_host_sockaddr(addr: *const SceNetSockaddrIn) -> Option<libc::sockaddr_in> {
     if addr.is_null() {
         return None;
@@ -46,7 +49,7 @@ extern "C" fn sce_net_term() -> i32 {
 }
 
 extern "C" fn sce_net_pool_create(
-    _name: *const libc::c_char,
+    _name: *const std::os::raw::c_char,
     size: i32,
     _flags: i32,
 ) -> i32 {
@@ -60,7 +63,7 @@ extern "C" fn sce_net_pool_destroy(_memid: i32) -> i32 {
 }
 
 extern "C" fn sce_net_socket(
-    _name: *const libc::c_char,
+    _name: *const std::os::raw::c_char,
     domain: i32,
     sock_type: i32,
     protocol: i32,
@@ -193,7 +196,7 @@ extern "C" fn sce_net_send(
     if fd < 0 || buf.is_null() {
         return -2143223799;
     }
-    let n = unsafe { libc::send(fd, buf as *const libc::c_void, len, flags) };
+    let n = unsafe { libc::send(fd, buf as *const std::ffi::c_void, len, flags) };
     if n < 0 { -2143223773 } else { n as i32 }
 }
 
@@ -208,7 +211,7 @@ extern "C" fn sce_net_recv(
     if fd < 0 || buf.is_null() {
         return -2143223799;
     }
-    let n = unsafe { libc::recv(fd, buf as *mut libc::c_void, len, flags) };
+    let n = unsafe { libc::recv(fd, buf as *mut std::ffi::c_void, len, flags) };
     if n < 0 { -2143223773 } else { n as i32 }
 }
 
@@ -239,6 +242,35 @@ extern "C" fn sce_net_ctl_get_state(state_out: *mut i32) -> i32 {
     }
     0
 }
+
+}
+#[cfg(unix)]
+use os_net::*;
+
+#[cfg(target_os = "windows")]
+extern "C" fn sce_net_init() -> i32 { 0 }
+#[cfg(target_os = "windows")]
+extern "C" fn sce_net_term() -> i32 { 0 }
+#[cfg(target_os = "windows")]
+extern "C" fn sce_net_pool_create(_name: *const std::os::raw::c_char, _size: i32, _flags: i32) -> i32 { 1 }
+#[cfg(target_os = "windows")]
+extern "C" fn sce_net_pool_destroy(_memid: i32) -> i32 { 0 }
+#[cfg(target_os = "windows")]
+extern "C" fn sce_net_socket(_name: *const std::os::raw::c_char, _domain: i32, _stype: i32, _protocol: i32) -> i32 { -1 }
+#[cfg(target_os = "windows")]
+extern "C" fn sce_net_connect(_s: i32, _addr: usize, _addrlen: u32) -> i32 { -1 }
+#[cfg(target_os = "windows")]
+extern "C" fn sce_net_bind(_s: i32, _addr: usize, _addrlen: u32) -> i32 { -1 }
+#[cfg(target_os = "windows")]
+extern "C" fn sce_net_listen(_s: i32, _backlog: i32) -> i32 { -1 }
+#[cfg(target_os = "windows")]
+extern "C" fn sce_net_accept(_s: i32, _addr: usize, _addrlen: *mut u32) -> i32 { -1 }
+#[cfg(target_os = "windows")]
+extern "C" fn sce_net_send(_s: i32, _buf: usize, _len: usize, _flags: i32) -> isize { -1 }
+#[cfg(target_os = "windows")]
+extern "C" fn sce_net_recv(_s: i32, _buf: usize, _len: usize, _flags: i32) -> isize { -1 }
+#[cfg(target_os = "windows")]
+extern "C" fn sce_net_socket_close(_s: i32) -> i32 { 0 }
 
 pub fn register_by_name(handlers: &mut HashMap<&'static str, usize>) {
     handlers.insert("sceNetInit", sce_net_init as *const () as usize);

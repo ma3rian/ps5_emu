@@ -9,9 +9,9 @@ use std::sync::atomic::{AtomicI32, Ordering};
 pub struct SceSaveDataMount {
     pub user_id: i32,
     pub pad: i32,
-    pub title_id: *const libc::c_char,
-    pub dir_name: *const libc::c_char,
-    pub fingerprint: *const libc::c_char,
+    pub title_id: *const std::os::raw::c_char,
+    pub dir_name: *const std::os::raw::c_char,
+    pub fingerprint: *const std::os::raw::c_char,
     pub blocks: u64,
     pub mount_mode: u32,
 }
@@ -71,7 +71,7 @@ extern "C" fn sce_save_data_mount(
     0
 }
 
-extern "C" fn sce_save_data_umount(_mount_point: *const libc::c_char) -> i32 {
+extern "C" fn sce_save_data_umount(_mount_point: *const std::os::raw::c_char) -> i32 {
     let _guard = HostFsGuard::enter();
     hud::notify_save_activity("SAVEDATA COMMITTED");
     println!("[libSceSaveData] sceSaveDataUmount() -> OK");

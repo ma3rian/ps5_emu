@@ -12,22 +12,30 @@ static HEAP_OFFSET: AtomicUsize = AtomicUsize::new(0);
 fn ensure_guest_heap() {
     if !HEAP_INITIALIZED.swap(true, Ordering::SeqCst) {
         unsafe {
+            #[cfg(unix)]
             let ptr = libc::mmap(
-                GUEST_HEAP_BASE as *mut libc::c_void,
+                GUEST_HEAP_BASE as *mut std::ffi::c_void,
                 GUEST_HEAP_SIZE,
                 libc::PROT_READ | libc::PROT_WRITE,
                 libc::MAP_PRIVATE | libc::MAP_ANONYMOUS | libc::MAP_FIXED_NOREPLACE,
                 -1,
                 0,
             );
-            if ptr == libc::MAP_FAILED {
+            #[cfg(target_os = "windows")]
+            let ptr = crate::win32_shim::win_alloc_fixed(GUEST_HEAP_BASE, GUEST_HEAP_SIZE, false)
+                .unwrap_or(std::ptr::null_mut());
+            #[cfg(unix)]
+            let failed = ptr == libc::MAP_FAILED;
+            #[cfg(target_os = "windows")]
+            let failed = ptr.is_null();
+            if failed {
                 panic!("Failed to map 512MB guest heap at {:#x}", GUEST_HEAP_BASE);
             }
         }
     }
 }
 
-fn alloc_aligned(size: usize, align: usize) -> *mut libc::c_void {
+fn alloc_aligned(size: usize, align: usize) -> *mut std::ffi::c_void {
     ensure_guest_heap();
     let a = align.max(16);
     let total = size.max(16) + 16;
@@ -45,17 +53,17 @@ fn alloc_aligned(size: usize, align: usize) -> *mut libc::c_void {
             unsafe {
                 *((data_start - 16) as *mut usize) = total;
             }
-            return data_start as *mut libc::c_void;
+            return data_start as *mut std::ffi::c_void;
         }
     }
 }
 
-extern "C" fn sce_malloc(size: usize) -> *mut libc::c_void {
+extern "C" fn sce_malloc(size: usize) -> *mut std::ffi::c_void {
     let _guard = HostFsGuard::enter();
     alloc_aligned(size, 16)
 }
 
-extern "C" fn sce_calloc(nmemb: usize, size: usize) -> *mut libc::c_void {
+extern "C" fn sce_calloc(nmemb: usize, size: usize) -> *mut std::ffi::c_void {
     let _guard = HostFsGuard::enter();
     let total = nmemb.saturating_mul(size);
     let p = alloc_aligned(total, 16);
@@ -67,7 +75,7 @@ extern "C" fn sce_calloc(nmemb: usize, size: usize) -> *mut libc::c_void {
     p
 }
 
-extern "C" fn sce_realloc(old_ptr: *mut libc::c_void, new_size: usize) -> *mut libc::c_void {
+extern "C" fn sce_realloc(old_ptr: *mut std::ffi::c_void, new_size: usize) -> *mut std::ffi::c_void {
     let _guard = HostFsGuard::enter();
     if old_ptr.is_null() {
         return alloc_aligned(new_size, 16);
@@ -87,14 +95,14 @@ extern "C" fn sce_realloc(old_ptr: *mut libc::c_void, new_size: usize) -> *mut l
     new_ptr
 }
 
-extern "C" fn sce_posix_memalign(memptr: *mut *mut libc::c_void, alignment: usize, size: usize) -> i32 {
+extern "C" fn sce_posix_memalign(memptr: *mut *mut std::ffi::c_void, alignment: usize, size: usize) -> i32 {
     let _guard = HostFsGuard::enter();
     if memptr.is_null() {
-        return libc::EINVAL;
+        return 22;
     }
     let p = alloc_aligned(size, alignment);
     if p.is_null() {
-        return libc::ENOMEM;
+        return 12;
     }
     unsafe {
         *memptr = p;
@@ -102,19 +110,19 @@ extern "C" fn sce_posix_memalign(memptr: *mut *mut libc::c_void, alignment: usiz
     0
 }
 
-extern "C" fn sce_free(_ptr: *mut libc::c_void) {}
+extern "C" fn sce_free(_ptr: *mut std::ffi::c_void) {}
 
-extern "C" fn cxx_operator_new_aligned(size: usize, align: usize) -> *mut libc::c_void {
+extern "C" fn cxx_operator_new_aligned(size: usize, align: usize) -> *mut std::ffi::c_void {
     let _guard = HostFsGuard::enter();
     alloc_aligned(size, align)
 }
 
-extern "C" fn cxx_operator_delete_sized(_ptr: *mut libc::c_void, _size: usize) {}
+extern "C" fn cxx_operator_delete_sized(_ptr: *mut std::ffi::c_void, _size: usize) {}
 
 extern "C" fn cxx_pure_virtual() -> ! {
     let _guard = HostFsGuard::enter();
     eprintln!("[C++ ABI] Pure virtual function called (__cxa_pure_virtual)!");
-    unsafe { libc::_exit(1) }
+    unsafe { std::process::exit(1) }
 }
 
 extern "C" fn cxx_atexit(_func: usize, _arg: usize, _dso_handle: usize) -> i32 {
@@ -147,39 +155,39 @@ extern "C" fn cxx_guard_abort(guard_obj: *mut u8) {
     }
 }
 
-extern "C" fn cxx_allocate_exception(thrown_size: usize) -> *mut libc::c_void {
+extern "C" fn cxx_allocate_exception(thrown_size: usize) -> *mut std::ffi::c_void {
     let _guard = HostFsGuard::enter();
     let raw = alloc_aligned(thrown_size + 128, 16) as *mut u8;
     if raw.is_null() {
         ptr::null_mut()
     } else {
-        unsafe { raw.add(128) as *mut libc::c_void }
+        unsafe { raw.add(128) as *mut std::ffi::c_void }
     }
 }
 
-extern "C" fn cxx_free_exception(_thrown_obj: *mut libc::c_void) {}
+extern "C" fn cxx_free_exception(_thrown_obj: *mut std::ffi::c_void) {}
 
-extern "C" fn cxx_throw(thrown_obj: *mut libc::c_void, tinfo: usize, _dest: usize) -> ! {
+extern "C" fn cxx_throw(thrown_obj: *mut std::ffi::c_void, tinfo: usize, _dest: usize) -> ! {
     let _guard = HostFsGuard::enter();
     eprintln!(
         "[C++ ABI] Uncaught C++ exception thrown (obj={:#x}, typeinfo={:#x})",
         thrown_obj as usize, tinfo
     );
-    unsafe { libc::_exit(1) }
+    unsafe { std::process::exit(1) }
 }
 
-extern "C" fn cxx_begin_catch(unwind_arg: *mut libc::c_void) -> *mut libc::c_void {
+extern "C" fn cxx_begin_catch(unwind_arg: *mut std::ffi::c_void) -> *mut std::ffi::c_void {
     unwind_arg
 }
 
 extern "C" fn cxx_end_catch() {}
 
 extern "C" fn cxx_dynamic_cast(
-    sub: *const libc::c_void,
+    sub: *const std::ffi::c_void,
     _src_type: usize,
     _dst_type: usize,
     _src2dst_offset: isize,
-) -> *const libc::c_void {
+) -> *const std::ffi::c_void {
     sub
 }
 extern "C" fn sce_memcpy(dst: *mut u8, src: *const u8, n: usize) -> *mut u8 {
@@ -225,18 +233,18 @@ extern "C" fn sce_memcmp(s1: *const u8, s2: *const u8, n: usize) -> i32 {
     0
 }
 
-extern "C" fn sce_strlen(s: *const libc::c_char) -> usize {
+extern "C" fn sce_strlen(s: *const std::os::raw::c_char) -> usize {
     if s.is_null() {
         return 0;
     }
-    unsafe { libc::strlen(s) }
+    unsafe { std::ffi::CStr::from_ptr(s).to_bytes().len() }
 }
 
-extern "C" fn sce_strcmp(s1: *const libc::c_char, s2: *const libc::c_char) -> i32 {
+extern "C" fn sce_strcmp(s1: *const std::os::raw::c_char, s2: *const std::os::raw::c_char) -> i32 {
     if s1.is_null() || s2.is_null() {
         return 0;
     }
-    unsafe { libc::strcmp(s1, s2) }
+    unsafe { match std::ffi::CStr::from_ptr(s1).to_bytes().cmp(std::ffi::CStr::from_ptr(s2).to_bytes()) { std::cmp::Ordering::Less => -1, std::cmp::Ordering::Equal => 0, std::cmp::Ordering::Greater => 1 } }
 }
 
 extern "C" fn sce_sinf(x: f32) -> f32 { x.sin() }

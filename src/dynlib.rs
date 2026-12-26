@@ -134,7 +134,7 @@ pub fn link_sce_dynlib(elf: &Elf, binary_data: &[u8], base_addr: usize) {
                     let mut s_cur = Cursor::new(&dynlib_bytes[sym_entry_off..sym_entry_off + 24]);
                     let st_name = s_cur.read_u32::<LittleEndian>().unwrap() as usize;
 
-                    let str_ptr = unsafe { dynlib_bytes.as_ptr().add(info.strtab_off + st_name) as *const libc::c_char };
+                    let str_ptr = unsafe { dynlib_bytes.as_ptr().add(info.strtab_off + st_name) as *const std::os::raw::c_char };
                     let sym_name = unsafe { CStr::from_ptr(str_ptr).to_string_lossy() };
 
                     let resolved_fn = registry.resolve(&sym_name);

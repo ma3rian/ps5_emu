@@ -29,7 +29,7 @@ extern "C" fn sce_fios_terminate() {}
 extern "C" fn sce_fios_fh_open_sync(
     _attr: usize,
     fh_out: *mut i32,
-    path: *const libc::c_char,
+    path: *const std::os::raw::c_char,
     open_params: *const u32,
 ) -> i32 {
     let _guard = HostFsGuard::enter();
