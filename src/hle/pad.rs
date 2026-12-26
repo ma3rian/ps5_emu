@@ -459,3 +459,43 @@ pub fn take_pending_led() -> Option<(u8, u8, u8)> {
         None
     }
 }
+
+pub fn hsv_to_rgb(h_deg: f32, s: f32, v: f32) -> u32 {
+    let h = ((h_deg % 360.0) + 360.0) % 360.0;
+    let c = v * s;
+    let x = c * (1.0 - (((h / 60.0) % 2.0) - 1.0).abs());
+    let m = v - c;
+    let (r1, g1, b1) = if h < 60.0 {
+        (c, x, 0.0)
+    } else if h < 120.0 {
+        (x, c, 0.0)
+    } else if h < 180.0 {
+        (0.0, c, x)
+    } else if h < 240.0 {
+        (0.0, x, c)
+    } else if h < 300.0 {
+        (x, 0.0, c)
+    } else {
+        (c, 0.0, x)
+    };
+    let r = ((r1 + m) * 255.0).round().clamp(0.0, 255.0) as u32;
+    let g = ((g1 + m) * 255.0).round().clamp(0.0, 255.0) as u32;
+    let b = ((b1 + m) * 255.0).round().clamp(0.0, 255.0) as u32;
+    (r << 16) | (g << 8) | b
+}
+
+pub fn pick_spectrum_uv(u: f32, v: f32) {
+    let u_c = u.clamp(0.0, 1.0);
+    let v_c = v.clamp(0.0, 1.0);
+    let rgb = if u_c > 0.92 {
+        // Rightmost strip: pure white -> neutral -> off
+        let b = ((1.0 - v_c) * 255.0).round().clamp(0.0, 255.0) as u32;
+        (b << 16) | (b << 8) | b
+    } else {
+        let hue = (u_c / 0.92) * 360.0;
+        let sat = if v_c < 0.35 { 0.35 + (v_c / 0.35) * 0.65 } else { 1.0 };
+        let val = if v_c > 0.65 { 1.0 - ((v_c - 0.65) / 0.35) * 0.65 } else { 1.0 };
+        hsv_to_rgb(hue, sat, val)
+    };
+    set_custom_lightbar_rgb(rgb);
+}

@@ -261,11 +261,14 @@ fn run_graphical_title_picker(
                     | Event::GamepadButtonDown { button: Button::DPadRight, .. } if calib_idx == 2 => {
                         hle::pad::step_lightbar_palette(1);
                     }
-                    Event::MouseMotion { x, y, .. } => {
+                    Event::MouseMotion { x, y, mousestate, .. } => {
                         let (win_w, win_h) = window.size();
                         let mx = if win_w > 0 { x * 1280.0 / (win_w as f32) } else { x };
                         let my = if win_h > 0 { y * 720.0 / (win_h as f32) } else { y };
-                        if mx >= 590.0 && mx <= 1190.0 && my >= 162.0 && my <= 482.0 {
+                        if mousestate.left() && mx >= 590.0 && mx <= 1190.0 && my >= 514.0 && my <= 564.0 {
+                            calib_idx = 2;
+                            hle::pad::pick_spectrum_uv((mx - 590.0) / 600.0, (my - 516.0) / 46.0);
+                        } else if mx >= 590.0 && mx <= 1190.0 && my >= 162.0 && my <= 482.0 {
                             let r = ((my - 162.0) / 64.0).floor() as usize;
                             if r < 5 { calib_idx = r; }
                         }
@@ -277,12 +280,9 @@ fn run_graphical_title_picker(
                         if mx >= 590.0 && mx <= 1190.0 && my >= 162.0 && my <= 482.0 {
                             let r = ((my - 162.0) / 64.0).floor() as usize;
                             if r < 5 { calib_idx = r; act_cal = true; }
-                        } else if mx >= 590.0 && mx <= 1192.0 && my >= 516.0 && my <= 558.0 {
-                            let swatch = ((mx - 590.0) / 33.4).floor() as usize;
-                            if swatch < hle::pad::RGB_PALETTE.len() {
-                                calib_idx = 2;
-                                hle::pad::set_custom_lightbar_rgb(hle::pad::RGB_PALETTE[swatch]);
-                            }
+                        } else if mx >= 590.0 && mx <= 1190.0 && my >= 514.0 && my <= 564.0 {
+                            calib_idx = 2;
+                            hle::pad::pick_spectrum_uv((mx - 590.0) / 600.0, (my - 516.0) / 46.0);
                         }
                     }
                     Event::KeyDown { keycode: Some(Keycode::Return | Keycode::Space), repeat: false, .. }
@@ -908,7 +908,9 @@ fn run_graphical_title_picker(
         }
         hle::video_out::render_launcher_frame(&items, selected, scroll_pos, focus_dots, menu_open, menu_idx, &menu_items, calib_open, calib_idx);
         frames_shown = frames_shown.saturating_add(1);
-        thread::sleep(Duration::from_millis(16));
+        if !gpu::hud::is_vsync_enabled() {
+            thread::sleep(Duration::from_millis(2));
+        }
     }
 }
 fn browse_for_ps5_binary() -> Option<String> {

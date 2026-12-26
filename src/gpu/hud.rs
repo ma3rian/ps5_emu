@@ -423,20 +423,39 @@ pub fn build_launcher_ui_vertices(
             }
         }
 
-        // 18-Swatch Interactive RGB Lightbar Palette Bar
-        draw_ps5_text(&mut verts, screen_w, screen_h, 590.0, 496.0, 1.3, "RGB LIGHTBAR PALETTE (CLICK OR LEFT/RIGHT ON ROW 3):", [0.70, 0.84, 1.0, 1.0]);
-        for (pi, &hex) in crate::hle::pad::RGB_PALETTE.iter().enumerate() {
-            let sx = 590.0 + (pi as f32) * 33.4;
-            let sy = 520.0;
-            let sw = 29.0;
-            let sh = 34.0;
-            if hex == cal.custom_rgb {
-                push_rect(&mut verts, screen_w, screen_h, sx - 3.0, sy - 3.0, sw + 6.0, sh + 6.0, [1.0, 1.0, 1.0, 1.0]);
+        // Continuous Full-Spectrum 2D HSV Color Bar (All 16.7M Colors)
+        let hex_str = format!("FULL SPECTRUM RGB PICKER (CLICK / DRAG):  #{:06X}", cal.custom_rgb);
+        draw_ps5_text(&mut verts, screen_w, screen_h, 590.0, 494.0, 1.3, &hex_str, [0.75, 0.88, 1.0, 1.0]);
+        let spec_x = 590.0f32;
+        let spec_y = 516.0f32;
+        let spec_w = 600.0f32;
+        let spec_h = 46.0f32;
+        push_rect(&mut verts, screen_w, screen_h, spec_x - 2.0, spec_y - 2.0, spec_w + 4.0, spec_h + 4.0, [0.85, 0.92, 1.0, 0.90]);
+        let cols = 60;
+        let rows_s = 6;
+        let cw = spec_w / (cols as f32);
+        let ch = spec_h / (rows_s as f32);
+        for ry in 0..rows_s {
+            let vf = (ry as f32 + 0.5) / (rows_s as f32);
+            for cx in 0..cols {
+                let uf = (cx as f32 + 0.5) / (cols as f32);
+                let rgb = if uf > 0.92 {
+                    let b = 1.0 - vf;
+                    [b, b, b, 1.0]
+                } else {
+                    let hue = (uf / 0.92) * 360.0;
+                    let sat = if vf < 0.35 { 0.35 + (vf / 0.35) * 0.65 } else { 1.0 };
+                    let val = if vf > 0.65 { 1.0 - ((vf - 0.65) / 0.35) * 0.65 } else { 1.0 };
+                    let packed = crate::hle::pad::hsv_to_rgb(hue, sat, val);
+                    [
+                        ((packed >> 16) & 0xFF) as f32 / 255.0,
+                        ((packed >> 8) & 0xFF) as f32 / 255.0,
+                        (packed & 0xFF) as f32 / 255.0,
+                        1.0,
+                    ]
+                };
+                push_rect(&mut verts, screen_w, screen_h, spec_x + (cx as f32) * cw, spec_y + (ry as f32) * ch, cw + 0.6, ch + 0.6, rgb);
             }
-            let r = ((hex >> 16) & 0xFF) as f32 / 255.0;
-            let g = ((hex >> 8) & 0xFF) as f32 / 255.0;
-            let b = (hex & 0xFF) as f32 / 255.0;
-            push_rect(&mut verts, screen_w, screen_h, sx, sy, sw, sh, [r, g, b, 1.0]);
         }
 
         draw_ps5_text(&mut verts, screen_w, screen_h, 88.0, screen_h - 68.0, 1.4, "SUPPORTS USB & BLUETOOTH: DUALSENSE, DUALSHOCK 4, XBOX, SWITCH PRO, 8BITDO & HID", [0.65, 0.80, 0.96, 1.0]);
