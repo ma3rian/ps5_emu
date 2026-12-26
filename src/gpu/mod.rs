@@ -11,13 +11,16 @@ use shader_recompiler::{compile_rdna2_to_spirv, ShaderStage};
 use std::collections::hash_map::DefaultHasher;
 use std::collections::HashMap;
 use std::ffi::CStr;
+use std::fs;
 use std::hash::{Hash, Hasher};
 use std::ptr;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
+use std::time::{SystemTime, UNIX_EPOCH};
 use texture::GpuTexture2D;
 
 static NEEDS_SWAPCHAIN_RECREATE: AtomicBool = AtomicBool::new(false);
+static SCREENSHOT_REQUESTED: AtomicBool = AtomicBool::new(false);
 
 #[repr(C, align(256))]
 struct AlignedShader([u32; 8]);
@@ -110,7 +113,11 @@ impl VulkanPresenter {
             .image_color_space(surface_format.color_space)
             .image_extent(extent)
             .image_array_layers(1)
-            .image_usage(vk::ImageUsageFlags::COLOR_ATTACHMENT | vk::ImageUsageFlags::TRANSFER_DST)
+            .image_usage(
+                vk::ImageUsageFlags::COLOR_ATTACHMENT
+                    | vk::ImageUsageFlags::TRANSFER_DST
+                    | vk::ImageUsageFlags::TRANSFER_SRC,
+            )
             .image_sharing_mode(vk::SharingMode::EXCLUSIVE)
             .pre_transform(caps.current_transform)
             .composite_alpha(vk::CompositeAlphaFlagsKHR::OPAQUE)
@@ -192,6 +199,7 @@ impl VulkanPresenter {
             depth_image_view,
         })
     }
+
     fn recreate_swapchain_internal(&self, new_width: u32, new_height: u32, vsync: bool) {
         unsafe {
             let _ = self.device.wait_for_fences(&[self.in_flight_fence], true, 100_000_000);
@@ -239,6 +247,137 @@ impl VulkanPresenter {
         hud::set_vsync_flag(next_vsync);
         NEEDS_SWAPCHAIN_RECREATE.store(true, Ordering::SeqCst);
         println!("[Vulkan 1.4] V-Sync {}", if next_vsync { "ENABLED (FIFO)" } else { "DISABLED (IMMEDIATE)" });
+    }
+
+    pub fn request_screenshot(&self) {
+        SCREENSHOT_REQUESTED.store(true, Ordering::SeqCst);
+    }
+
+    unsafe fn capture_swapchain_bmp(&self, src_image: vk::Image, extent: vk::Extent2D) {
+        let _ = self.device.queue_wait_idle(self.graphics_queue);
+        let cmd = self.command_buffer;
+        let _ = self.device.reset_command_buffer(cmd, vk::CommandBufferResetFlags::empty());
+        let _ = self.device.begin_command_buffer(
+            cmd,
+            &vk::CommandBufferBeginInfo::default().flags(vk::CommandBufferUsageFlags::ONE_TIME_SUBMIT),
+        );
+
+        let to_src = vk::ImageMemoryBarrier::default()
+            .old_layout(vk::ImageLayout::PRESENT_SRC_KHR)
+            .new_layout(vk::ImageLayout::TRANSFER_SRC_OPTIMAL)
+            .src_access_mask(vk::AccessFlags::MEMORY_READ)
+            .dst_access_mask(vk::AccessFlags::TRANSFER_READ)
+            .image(src_image)
+            .subresource_range(vk::ImageSubresourceRange {
+                aspect_mask: vk::ImageAspectFlags::COLOR,
+                base_mip_level: 0,
+                level_count: 1,
+                base_array_layer: 0,
+                layer_count: 1,
+            });
+        self.device.cmd_pipeline_barrier(
+            cmd,
+            vk::PipelineStageFlags::BOTTOM_OF_PIPE,
+            vk::PipelineStageFlags::TRANSFER,
+            vk::DependencyFlags::empty(),
+            &[],
+            &[],
+            &[to_src],
+        );
+
+        let copy_region = vk::BufferImageCopy::default()
+            .buffer_offset(0)
+            .image_subresource(vk::ImageSubresourceLayers {
+                aspect_mask: vk::ImageAspectFlags::COLOR,
+                mip_level: 0,
+                base_array_layer: 0,
+                layer_count: 1,
+            })
+            .image_extent(vk::Extent3D {
+                width: extent.width,
+                height: extent.height,
+                depth: 1,
+            });
+        self.device.cmd_copy_image_to_buffer(
+            cmd,
+            src_image,
+            vk::ImageLayout::TRANSFER_SRC_OPTIMAL,
+            self.staging_buffer,
+            &[copy_region],
+        );
+
+        let back_to_present = vk::ImageMemoryBarrier::default()
+            .old_layout(vk::ImageLayout::TRANSFER_SRC_OPTIMAL)
+            .new_layout(vk::ImageLayout::PRESENT_SRC_KHR)
+            .src_access_mask(vk::AccessFlags::TRANSFER_READ)
+            .dst_access_mask(vk::AccessFlags::empty())
+            .image(src_image)
+            .subresource_range(vk::ImageSubresourceRange {
+                aspect_mask: vk::ImageAspectFlags::COLOR,
+                base_mip_level: 0,
+                level_count: 1,
+                base_array_layer: 0,
+                layer_count: 1,
+            });
+        self.device.cmd_pipeline_barrier(
+            cmd,
+            vk::PipelineStageFlags::TRANSFER,
+            vk::PipelineStageFlags::BOTTOM_OF_PIPE,
+            vk::DependencyFlags::empty(),
+            &[],
+            &[],
+            &[back_to_present],
+        );
+
+        let _ = self.device.end_command_buffer(cmd);
+        let cmds = [cmd];
+        let _ = self.device.queue_submit(
+            self.graphics_queue,
+            &[vk::SubmitInfo::default().command_buffers(&cmds)],
+            vk::Fence::null(),
+        );
+        let _ = self.device.queue_wait_idle(self.graphics_queue);
+
+        let w = extent.width as usize;
+        let h = extent.height as usize;
+        let pixel_bytes = w * h * 4;
+        let raw = std::slice::from_raw_parts(self.staging_mapped, pixel_bytes);
+        let is_bgra = self.surface_format.format == vk::Format::B8G8R8A8_UNORM
+            || self.surface_format.format == vk::Format::B8G8R8A8_SRGB;
+
+        let mut bmp = Vec::with_capacity(54 + pixel_bytes);
+        let file_size = (54 + pixel_bytes) as u32;
+        bmp.extend_from_slice(b"BM");
+        bmp.extend_from_slice(&file_size.to_le_bytes());
+        bmp.extend_from_slice(&0u32.to_le_bytes());
+        bmp.extend_from_slice(&54u32.to_le_bytes());
+        bmp.extend_from_slice(&40u32.to_le_bytes());
+        bmp.extend_from_slice(&(w as i32).to_le_bytes());
+        bmp.extend_from_slice(&(h as i32).to_le_bytes());
+        bmp.extend_from_slice(&1u16.to_le_bytes());
+        bmp.extend_from_slice(&32u16.to_le_bytes());
+        bmp.extend_from_slice(&0u32.to_le_bytes());
+        bmp.extend_from_slice(&(pixel_bytes as u32).to_le_bytes());
+        bmp.extend_from_slice(&[0u8; 16]);
+
+        for y in (0..h).rev() {
+            let row = &raw[y * w * 4..(y + 1) * w * 4];
+            if is_bgra {
+                bmp.extend_from_slice(row);
+            } else {
+                for px in row.chunks_exact(4) {
+                    bmp.extend_from_slice(&[px[2], px[1], px[0], px[3]]);
+                }
+            }
+        }
+
+        let ts = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+        let _ = fs::create_dir_all("./screenshots");
+        let path = format!("./screenshots/ps5_shot_{}.bmp", ts);
+        if fs::write(&path, &bmp).is_ok() {
+            println!("[Screenshot] Saved {}", path);
+            hud::notify_save_activity("SCREENSHOT SAVED (F12)");
+        }
     }
 
     pub fn draw_launcher_ui(&self, items: &[(String, String)], selected_idx: usize) {
@@ -377,6 +516,7 @@ impl VulkanPresenter {
                 .size(staging_size)
                 .usage(
                     vk::BufferUsageFlags::TRANSFER_SRC
+                        | vk::BufferUsageFlags::TRANSFER_DST
                         | vk::BufferUsageFlags::VERTEX_BUFFER
                         | vk::BufferUsageFlags::INDEX_BUFFER,
                 )
@@ -745,7 +885,6 @@ impl VulkanPresenter {
             }
         }
     }
-
     unsafe fn get_or_create_pipeline(
         &self,
         vs_spirv: &[u32],
@@ -1139,7 +1278,6 @@ impl VulkanPresenter {
                 &[],
                 &[barrier_to_color, barrier_to_depth],
             );
-
             let clear_val = vk::ClearValue {
                 color: vk::ClearColorValue {
                     float32: [0.05, 0.07, 0.14, 1.0],
@@ -1293,6 +1431,10 @@ impl VulkanPresenter {
             ) {
                 NEEDS_SWAPCHAIN_RECREATE.store(true, Ordering::SeqCst);
             }
+
+            if SCREENSHOT_REQUESTED.swap(false, Ordering::SeqCst) {
+                self.capture_swapchain_bmp(dst_image, extent);
+            }
         }
     }
     pub fn present_framebuffer(&self, guest_pixels: *const u8, width: u32, height: u32) {
@@ -1440,6 +1582,10 @@ impl VulkanPresenter {
                 Ok(true) | Err(vk::Result::ERROR_OUT_OF_DATE_KHR)
             ) {
                 NEEDS_SWAPCHAIN_RECREATE.store(true, Ordering::SeqCst);
+            }
+
+            if SCREENSHOT_REQUESTED.swap(false, Ordering::SeqCst) {
+                self.capture_swapchain_bmp(dst_image, extent);
             }
         }
     }

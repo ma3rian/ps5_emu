@@ -1,49 +1,78 @@
 use crate::syscall::HostFsGuard;
-use sdl3::audio::{AudioCallback, AudioFormat, AudioSpec, AudioStream, AudioStreamWithCallback};
+use sdl3::audio::{AudioCallback, AudioFormat, AudioSpec, AudioStreamWithCallback};
 use sdl3::AudioSubsystem;
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
+use std::sync::atomic::{AtomicI32, Ordering};
 use std::sync::{Mutex, OnceLock};
 
-struct PushOnlyCallback;
+const MAX_AUDIO_PORTS: usize = 8;
 
-impl AudioCallback<i16> for PushOnlyCallback {
-    fn callback(&mut self, _stream: &mut AudioStream, _requested: i32) {}
+struct PortMixer {
+    ports: [VecDeque<i16>; MAX_AUDIO_PORTS],
+    active: [bool; MAX_AUDIO_PORTS],
 }
 
-struct AudioState {
-    stream: AudioStreamWithCallback<PushOnlyCallback>,
-    grain_samples: usize,
-    channels: usize,
+struct SdlAudioMixerCallback;
+
+impl AudioCallback<i16> for SdlAudioMixerCallback {
+    fn callback(&mut self, stream: &mut sdl3::audio::AudioStream, requested: i32) {
+        let samples_needed = (requested as usize) / 2;
+        if samples_needed == 0 {
+            return;
+        }
+        let mut out = vec![0i16; samples_needed];
+        if let Some(lock) = AUDIO_MIXER.get() {
+            if let Ok(mut mixer) = lock.lock() {
+                for out_sample in out.iter_mut() {
+                    let mut acc: i32 = 0;
+                    for p in 0..MAX_AUDIO_PORTS {
+                        if mixer.active[p] {
+                            if let Some(s) = mixer.ports[p].pop_front() {
+                                acc += s as i32;
+                            }
+                        }
+                    }
+                    *out_sample = acc.clamp(i16::MIN as i32, i16::MAX as i32) as i16;
+                }
+            }
+        }
+        let _ = stream.put_data_i16(&out);
+    }
 }
 
-unsafe impl Send for AudioState {}
+struct SendAudioStream(AudioStreamWithCallback<SdlAudioMixerCallback>);
+unsafe impl Send for SendAudioStream {}
 
-static AUDIO_STATE: OnceLock<Mutex<AudioState>> = OnceLock::new();
+static AUDIO_MIXER: OnceLock<Mutex<PortMixer>> = OnceLock::new();
+static AUDIO_STREAM: OnceLock<Mutex<SendAudioStream>> = OnceLock::new();
+static NEXT_AUDIO_HANDLE: AtomicI32 = AtomicI32::new(1);
 
 pub fn init_audio_out(audio_subsystem: &AudioSubsystem) {
+    let _ = AUDIO_MIXER.set(Mutex::new(PortMixer {
+        ports: std::array::from_fn(|_| VecDeque::with_capacity(48000)),
+        active: [false; MAX_AUDIO_PORTS],
+    }));
+
     let spec = AudioSpec {
         freq: Some(48000),
         channels: Some(2),
         format: Some(AudioFormat::s16_sys()),
     };
 
-    match audio_subsystem.open_playback_stream(&spec, PushOnlyCallback) {
+    match audio_subsystem.open_playback_stream(&spec, SdlAudioMixerCallback) {
         Ok(stream) => {
             let _ = stream.resume();
-            println!("[libSceAudioOut] Opened SDL3 48kHz Stereo S16LE playback stream");
-            let _ = AUDIO_STATE.set(Mutex::new(AudioState {
-                stream,
-                grain_samples: 256,
-                channels: 2,
-            }));
+            let _ = AUDIO_STREAM.set(Mutex::new(SendAudioStream(stream)));
+            println!("[libSceAudioOut] Initialized 8-port 48kHz stereo SDL3 audio mixer");
         }
         Err(e) => {
-            eprintln!("[libSceAudioOut] Warning: Failed to open audio stream: {:?}", e);
+            eprintln!("[libSceAudioOut] Warning: Failed to open SDL3 audio device: {:?}", e);
         }
     }
 }
 
 extern "C" fn sce_audio_out_init() -> i32 {
+    let _guard = HostFsGuard::enter();
     0
 }
 
@@ -52,44 +81,55 @@ extern "C" fn sce_audio_out_open(
     _port_type: i32,
     _index: i32,
     len: u32,
-    _freq: u32,
-    param: u32,
+    freq: u32,
+    _param: u32,
 ) -> i32 {
     let _guard = HostFsGuard::enter();
-    let channels = if (param & 0xFF) == 1 { 1 } else { 2 };
-    if let Some(lock) = AUDIO_STATE.get() {
-        if let Ok(mut state) = lock.lock() {
-            state.grain_samples = len.max(64) as usize;
-            state.channels = channels;
+    let handle = NEXT_AUDIO_HANDLE.fetch_add(1, Ordering::SeqCst);
+    let slot = ((handle - 1) as usize) % MAX_AUDIO_PORTS;
+    if let Some(lock) = AUDIO_MIXER.get() {
+        if let Ok(mut mixer) = lock.lock() {
+            mixer.ports[slot].clear();
+            mixer.active[slot] = true;
         }
     }
-    println!("[libSceAudioOut] sceAudioOutOpen(grain={}, ch={}) -> handle 1", len, channels);
-    1
+    println!("[libSceAudioOut] sceAudioOutOpen(len={}, freq={}) -> handle {}", len, freq, handle);
+    handle
 }
 
-extern "C" fn sce_audio_out_output(_handle: i32, ptr: *const i16) -> i32 {
+extern "C" fn sce_audio_out_close(handle: i32) -> i32 {
     let _guard = HostFsGuard::enter();
-    if ptr.is_null() {
-        return 0;
-    }
-
-    if let Some(lock) = AUDIO_STATE.get() {
-        if let Ok(state) = lock.lock() {
-            let total_samples = state.grain_samples * state.channels;
-            let samples = unsafe { std::slice::from_raw_parts(ptr, total_samples) };
-            let _ = state.stream.put_data_i16(samples);
+    if handle > 0 {
+        let slot = ((handle - 1) as usize) % MAX_AUDIO_PORTS;
+        if let Some(lock) = AUDIO_MIXER.get() {
+            if let Ok(mut mixer) = lock.lock() {
+                mixer.active[slot] = false;
+                mixer.ports[slot].clear();
+            }
         }
     }
     0
 }
 
-extern "C" fn sce_audio_out_close(_handle: i32) -> i32 {
+extern "C" fn sce_audio_out_output(handle: i32, ptr: *const i16) -> i32 {
+    if ptr.is_null() || handle <= 0 {
+        return 0;
+    }
+    let slot = ((handle - 1) as usize) % MAX_AUDIO_PORTS;
+    let samples = unsafe { std::slice::from_raw_parts(ptr, 800 * 2) };
+    if let Some(lock) = AUDIO_MIXER.get() {
+        if let Ok(mut mixer) = lock.lock() {
+            if mixer.ports[slot].len() < 48000 {
+                mixer.ports[slot].extend(samples.iter().copied());
+            }
+        }
+    }
     0
 }
 
 pub fn register_by_name(handlers: &mut HashMap<&'static str, usize>) {
     handlers.insert("sceAudioOutInit", sce_audio_out_init as *const () as usize);
     handlers.insert("sceAudioOutOpen", sce_audio_out_open as *const () as usize);
-    handlers.insert("sceAudioOutOutput", sce_audio_out_output as *const () as usize);
     handlers.insert("sceAudioOutClose", sce_audio_out_close as *const () as usize);
+    handlers.insert("sceAudioOutOutput", sce_audio_out_output as *const () as usize);
 }

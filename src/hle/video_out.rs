@@ -47,6 +47,16 @@ pub fn toggle_vsync() {
     }
 }
 
+pub fn request_screenshot() {
+    if let Some(lock) = VIDEO_STATE.get() {
+        if let Ok(state) = lock.lock() {
+            if let Some(ref presenter) = state.presenter {
+                presenter.request_screenshot();
+            }
+        }
+    }
+}
+
 pub fn render_launcher_frame(items: &[(String, String)], selected_idx: usize) {
     if let Some(lock) = VIDEO_STATE.get() {
         if let Ok(state) = lock.lock() {

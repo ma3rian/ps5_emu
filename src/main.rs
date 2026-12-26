@@ -210,6 +210,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     fs::create_dir_all("./game_data")?;
     fs::create_dir_all("./save_data")?;
+    fs::create_dir_all("./screenshots")?;
 
     let sdl_context = sdl3::init()?;
     let video_subsystem = sdl_context.video()?;
@@ -227,7 +228,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     let mut window = video_subsystem
-        .window("ps5_emu - Vulkan 1.4 (RTX 4080 SUPER) [F1: HUD | F2: V-Sync | F11: Fullscreen]", 1280, 720)
+        .window("ps5_emu - Vulkan 1.4 (RTX 4080 SUPER) [F1: HUD | F2: V-Sync | F11: Full | F12: Shot]", 1280, 720)
         .vulkan()
         .resizable()
         .position_centered()
@@ -255,7 +256,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
 
     window.set_title(&format!(
-        "ps5_emu - {} - Vulkan 1.4 (RTX 4080 SUPER) [F1: HUD | F2: V-Sync | F11: Fullscreen]",
+        "ps5_emu - {} - Vulkan 1.4 (RTX 4080 SUPER) [F1: HUD | F2: V-Sync | F11: Full | F12: Shot]",
         target_arg
     ))?;
 
@@ -435,6 +436,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 } => {
                     is_fullscreen = !is_fullscreen;
                     let _ = window.set_fullscreen(is_fullscreen);
+                }
+                Event::KeyDown {
+                    keycode: Some(Keycode::F12),
+                    repeat: false,
+                    ..
+                } => {
+                    hle::video_out::request_screenshot();
                 }
                 Event::KeyDown {
                     keycode: Some(Keycode::Return),

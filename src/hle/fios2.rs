@@ -1,81 +1,78 @@
+use crate::gpu::hud;
 use crate::syscall::{translate_ps5_path, HostFsGuard};
 use std::collections::HashMap;
 use std::fs::{File, OpenOptions};
 use std::io::{Read, Seek, SeekFrom, Write};
-use std::path::Path;
 use std::sync::atomic::{AtomicI32, Ordering};
 use std::sync::{Mutex, OnceLock};
 
-static NEXT_FH: AtomicI32 = AtomicI32::new(100);
-static FIOS_HANDLES: OnceLock<Mutex<HashMap<i32, File>>> = OnceLock::new();
+struct FiosFileEntry {
+    file: File,
+    is_save: bool,
+}
 
-fn handles() -> &'static Mutex<HashMap<i32, File>> {
+static FIOS_HANDLES: OnceLock<Mutex<HashMap<i32, FiosFileEntry>>> = OnceLock::new();
+static NEXT_FH: AtomicI32 = AtomicI32::new(100);
+
+fn fios_handles() -> &'static Mutex<HashMap<i32, FiosFileEntry>> {
     FIOS_HANDLES.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
 extern "C" fn sce_fios_initialize(_params: usize) -> i32 {
     let _guard = HostFsGuard::enter();
-    println!("[libSceFios2] sceFiosInitialize() -> SCE_OK");
+    println!("[libSceFios2] sceFiosInitialize() -> OK");
     0
 }
 
-extern "C" fn sce_fios_terminate() -> i32 {
-    0
-}
-
-extern "C" fn sce_fios_file_exists_sync(_attr: usize, path: *const libc::c_char) -> bool {
-    let _guard = HostFsGuard::enter();
-    let Some(host_path) = translate_ps5_path(path) else {
-        return false;
-    };
-    Path::new(&host_path).exists()
-}
-
-extern "C" fn sce_fios_file_get_size_sync(_attr: usize, path: *const libc::c_char) -> i64 {
-    let _guard = HostFsGuard::enter();
-    let Some(host_path) = translate_ps5_path(path) else {
-        return -1;
-    };
-    std::fs::metadata(&host_path).map(|m| m.len() as i64).unwrap_or(-1)
-}
+extern "C" fn sce_fios_terminate() {}
 
 extern "C" fn sce_fios_fh_open_sync(
     _attr: usize,
     fh_out: *mut i32,
     path: *const libc::c_char,
-    open_params: *const i32,
+    open_params: *const u32,
 ) -> i32 {
     let _guard = HostFsGuard::enter();
     let Some(host_path) = translate_ps5_path(path) else {
-        return -2140143614; // SCE_FIOS_ERROR_BAD_PATH
+        return -2146172926;
     };
 
-    let flags = if open_params.is_null() { 1 } else { unsafe { *open_params } };
-    let write_mode = (flags & 0x2) != 0;
-    let create_mode = (flags & 0x4) != 0;
-
-    let file_res = OpenOptions::new()
-        .read(true)
-        .write(write_mode)
-        .create(create_mode)
-        .open(&host_path);
-
-    match file_res {
-        Ok(file) => {
-            let fh = NEXT_FH.fetch_add(1, Ordering::SeqCst);
-            if let Ok(mut map) = handles().lock() {
-                map.insert(fh, file);
-            }
-            if !fh_out.is_null() {
-                unsafe {
-                    *fh_out = fh;
-                }
-            }
-            println!("[libSceFios2] Opened '{}' -> FH {}", host_path, fh);
-            0
-        }
-        Err(_) => -2140143613, // SCE_FIOS_ERROR_CANT_OPEN
+    let is_save = host_path.starts_with("./save_data");
+    if is_save {
+        hud::notify_save_activity("SAVE DATA: OPENING...");
     }
+
+    let flags = if open_params.is_null() {
+        1
+    } else {
+        unsafe { *open_params }
+    };
+
+    let mut opts = OpenOptions::new();
+    if (flags & 0x2) != 0 {
+        opts.write(true).create(true);
+        if (flags & 0x1) != 0 {
+            opts.read(true);
+        }
+    } else {
+        opts.read(true);
+    }
+
+    let Ok(file) = opts.open(&host_path) else {
+        return -2146172924;
+    };
+
+    let fh = NEXT_FH.fetch_add(1, Ordering::SeqCst);
+    if let Ok(mut map) = fios_handles().lock() {
+        map.insert(fh, FiosFileEntry { file, is_save });
+    }
+    if !fh_out.is_null() {
+        unsafe {
+            *fh_out = fh;
+        }
+    }
+    println!("[libSceFios2] sceFiosFHOpenSync('{}') -> fh {}", host_path, fh);
+    0
 }
 
 extern "C" fn sce_fios_fh_read_sync(
@@ -88,13 +85,18 @@ extern "C" fn sce_fios_fh_read_sync(
     if buf.is_null() || length <= 0 {
         return 0;
     }
-    if let Ok(mut map) = handles().lock() {
-        if let Some(file) = map.get_mut(&fh) {
+    if let Ok(mut map) = fios_handles().lock() {
+        if let Some(entry) = map.get_mut(&fh) {
+            if entry.is_save {
+                hud::notify_save_activity("SAVE DATA: LOADING...");
+            }
             let slice = unsafe { std::slice::from_raw_parts_mut(buf, length as usize) };
-            return file.read(slice).map(|n| n as i64).unwrap_or(-1);
+            if let Ok(n) = entry.file.read(slice) {
+                return n as i64;
+            }
         }
     }
-    -1
+    -2146172924
 }
 
 extern "C" fn sce_fios_fh_write_sync(
@@ -107,44 +109,41 @@ extern "C" fn sce_fios_fh_write_sync(
     if buf.is_null() || length <= 0 {
         return 0;
     }
-    if let Ok(mut map) = handles().lock() {
-        if let Some(file) = map.get_mut(&fh) {
+    if let Ok(mut map) = fios_handles().lock() {
+        if let Some(entry) = map.get_mut(&fh) {
+            if entry.is_save {
+                hud::notify_save_activity("SAVE DATA: SAVING...");
+            }
             let slice = unsafe { std::slice::from_raw_parts(buf, length as usize) };
-            return file.write(slice).map(|n| n as i64).unwrap_or(-1);
+            if let Ok(n) = entry.file.write(slice) {
+                return n as i64;
+            }
         }
     }
-    -1
+    -2146172924
 }
 
 extern "C" fn sce_fios_fh_seek(fh: i32, offset: i64, whence: i32) -> i64 {
     let _guard = HostFsGuard::enter();
-    let seek_pos = match whence {
+    let pos = match whence {
         0 => SeekFrom::Start(offset as u64),
         1 => SeekFrom::Current(offset),
         2 => SeekFrom::End(offset),
-        _ => return -1,
+        _ => return -2146172926,
     };
-    if let Ok(mut map) = handles().lock() {
-        if let Some(file) = map.get_mut(&fh) {
-            return file.seek(seek_pos).map(|pos| pos as i64).unwrap_or(-1);
+    if let Ok(mut map) = fios_handles().lock() {
+        if let Some(entry) = map.get_mut(&fh) {
+            if let Ok(new_pos) = entry.file.seek(pos) {
+                return new_pos as i64;
+            }
         }
     }
-    -1
-}
-
-extern "C" fn sce_fios_fh_get_size(fh: i32) -> i64 {
-    let _guard = HostFsGuard::enter();
-    if let Ok(map) = handles().lock() {
-        if let Some(file) = map.get(&fh) {
-            return file.metadata().map(|m| m.len() as i64).unwrap_or(-1);
-        }
-    }
-    -1
+    -2146172924
 }
 
 extern "C" fn sce_fios_fh_close_sync(_attr: usize, fh: i32) -> i32 {
     let _guard = HostFsGuard::enter();
-    if let Ok(mut map) = handles().lock() {
+    if let Ok(mut map) = fios_handles().lock() {
         map.remove(&fh);
     }
     0
@@ -153,12 +152,9 @@ extern "C" fn sce_fios_fh_close_sync(_attr: usize, fh: i32) -> i32 {
 pub fn register_by_name(handlers: &mut HashMap<&'static str, usize>) {
     handlers.insert("sceFiosInitialize", sce_fios_initialize as *const () as usize);
     handlers.insert("sceFiosTerminate", sce_fios_terminate as *const () as usize);
-    handlers.insert("sceFiosFileExistsSync", sce_fios_file_exists_sync as *const () as usize);
-    handlers.insert("sceFiosFileGetSizeSync", sce_fios_file_get_size_sync as *const () as usize);
     handlers.insert("sceFiosFHOpenSync", sce_fios_fh_open_sync as *const () as usize);
     handlers.insert("sceFiosFHReadSync", sce_fios_fh_read_sync as *const () as usize);
     handlers.insert("sceFiosFHWriteSync", sce_fios_fh_write_sync as *const () as usize);
     handlers.insert("sceFiosFHSeek", sce_fios_fh_seek as *const () as usize);
-    handlers.insert("sceFiosFHGetSize", sce_fios_fh_get_size as *const () as usize);
     handlers.insert("sceFiosFHCloseSync", sce_fios_fh_close_sync as *const () as usize);
 }

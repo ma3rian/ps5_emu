@@ -1,10 +1,17 @@
 use crate::hle::nid_stats;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 static HUD_VISIBLE: AtomicBool = AtomicBool::new(true);
 static VSYNC_ENABLED: AtomicBool = AtomicBool::new(true);
+static SAVE_ACTIVITY_UNTIL: Mutex<Option<(Instant, String)>> = Mutex::new(None);
+
+pub fn notify_save_activity(label: &str) {
+    if let Ok(mut guard) = SAVE_ACTIVITY_UNTIL.lock() {
+        *guard = Some((Instant::now() + Duration::from_secs(2), label.to_string()));
+    }
+}
 
 pub fn toggle_hud() {
     let prev = HUD_VISIBLE.fetch_xor(true, Ordering::SeqCst);
@@ -54,48 +61,68 @@ pub fn record_draw_and_build_vertices(
     metrics.fps_smooth = metrics.fps_smooth * 0.9 + inst_fps * 0.1;
     metrics.frame_ms = metrics.frame_ms * 0.9 + (dt * 1000.0) * 0.1;
 
-    if !is_hud_visible() {
+    let mut active_toast: Option<String> = None;
+    if let Ok(mut toast_guard) = SAVE_ACTIVITY_UNTIL.lock() {
+        if let Some((until, ref label)) = *toast_guard {
+            if now < until {
+                active_toast = Some(label.clone());
+            } else {
+                *toast_guard = None;
+            }
+        }
+    }
+
+    if !is_hud_visible() && active_toast.is_none() {
         return Vec::new();
     }
 
-    let (resolved, stubbed, db_total) = nid_stats();
-    let sync_label = if is_vsync_enabled() { "ON (FIFO)" } else { "OFF (UNCAP)" };
+    let mut verts: Vec<f32> = Vec::with_capacity(8192 * 8);
 
-    let lines = [
-        "PS5_EMU  VULKAN 1.4  RTX 4080 SUPER".to_string(),
-        format!("FPS: {:5.1} ({:4.1} MS)  VSYNC: {}", metrics.fps_smooth, metrics.frame_ms, sync_label),
-        format!("PM4 DRAWS: {}   PIPELINES: {}", metrics.total_draws, cached_pipelines),
-        format!("NIDS: {} HLE / {} STUB ({} DB)", resolved, stubbed, db_total),
-        "KEYS: F1 HUD  F2 VSYNC  F11 FULLSCREEN".to_string(),
-    ];
+    if is_hud_visible() {
+        let (resolved, stubbed, db_total) = nid_stats();
+        let sync_label = if is_vsync_enabled() { "ON (FIFO)" } else { "OFF (UNCAP)" };
 
-    let mut verts: Vec<f32> = Vec::with_capacity(6144 * 8);
+        let lines = [
+            "PS5_EMU  VULKAN 1.4  RTX 4080 SUPER".to_string(),
+            format!("FPS: {:5.1} ({:4.1} MS)  VSYNC: {}", metrics.fps_smooth, metrics.frame_ms, sync_label),
+            format!("PM4 DRAWS: {}   PIPELINES: {}", metrics.total_draws, cached_pipelines),
+            format!("NIDS: {} HLE / {} STUB ({} DB)", resolved, stubbed, db_total),
+            "F1 HUD  F2 VSYNC  F11 FULL  F12 SHOT".to_string(),
+        ];
 
-    push_rect(&mut verts, screen_w, screen_h, 16.0, 16.0, 504.0, 124.0, [0.02, 0.04, 0.09, 0.85]);
-    push_rect(&mut verts, screen_w, screen_h, 16.0, 16.0, 504.0, 4.0, [0.10, 0.55, 1.0, 1.0]);
+        push_rect(&mut verts, screen_w, screen_h, 16.0, 16.0, 504.0, 124.0, [0.02, 0.04, 0.09, 0.85]);
+        push_rect(&mut verts, screen_w, screen_h, 16.0, 16.0, 504.0, 4.0, [0.10, 0.55, 1.0, 1.0]);
 
-    for (row_idx, text) in lines.iter().enumerate() {
-        let color = match row_idx {
-            0 => [0.35, 0.80, 1.0, 1.0],
-            1 => [0.25, 0.95, 0.55, 1.0],
-            4 => [0.65, 0.75, 0.90, 1.0],
-            _ => [0.92, 0.95, 1.0, 1.0],
-        };
-        draw_text(
-            &mut verts,
-            screen_w,
-            screen_h,
-            28.0,
-            30.0 + (row_idx as f32) * 21.0,
-            1.5,
-            text,
-            color,
-        );
+        for (row_idx, text) in lines.iter().enumerate() {
+            let color = match row_idx {
+                0 => [0.35, 0.80, 1.0, 1.0],
+                1 => [0.25, 0.95, 0.55, 1.0],
+                4 => [0.65, 0.75, 0.90, 1.0],
+                _ => [0.92, 0.95, 1.0, 1.0],
+            };
+            draw_text(
+                &mut verts,
+                screen_w,
+                screen_h,
+                28.0,
+                30.0 + (row_idx as f32) * 21.0,
+                1.5,
+                text,
+                color,
+            );
+        }
+    }
+
+    if let Some(toast) = active_toast {
+        let box_w = 360.0;
+        let bx = screen_w - box_w - 20.0;
+        push_rect(&mut verts, screen_w, screen_h, bx, 16.0, box_w, 42.0, [0.03, 0.08, 0.16, 0.92]);
+        push_rect(&mut verts, screen_w, screen_h, bx, 16.0, 6.0, 42.0, [0.20, 0.95, 0.60, 1.0]);
+        draw_text(&mut verts, screen_w, screen_h, bx + 18.0, 30.0, 1.5, &toast, [0.95, 1.0, 0.95, 1.0]);
     }
 
     verts
 }
-
 pub fn build_launcher_ui_vertices(
     screen_w: f32,
     screen_h: f32,
@@ -109,7 +136,6 @@ pub fn build_launcher_ui_vertices(
     let card_y = 64.0;
     let card_h = screen_h - 128.0;
 
-    // Main dark navy launcher panel + PlayStation blue top accent bar
     push_rect(&mut verts, screen_w, screen_h, card_x, card_y, card_w, card_h, [0.03, 0.05, 0.11, 0.96]);
     push_rect(&mut verts, screen_w, screen_h, card_x, card_y, card_w, 6.0, [0.12, 0.58, 1.0, 1.0]);
 
@@ -201,6 +227,7 @@ pub fn build_launcher_ui_vertices(
 
     verts
 }
+
 fn push_rect(
     verts: &mut Vec<f32>,
     sw: f32,
