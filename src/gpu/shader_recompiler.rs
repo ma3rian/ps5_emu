@@ -1,3 +1,6 @@
+use std::collections::HashMap;
+use std::sync::{Mutex, OnceLock};
+
 const SPIRV_MAGIC: u32 = 0x0723_0203;
 const SPIRV_VERSION_1_3: u32 = 0x0001_0300;
 
@@ -185,7 +188,21 @@ pub fn decode_rdna2_shader(code_ptr: *const u32, max_dwords: usize) -> Vec<Rdna2
     insts
 }
 
+static SPIRV_CACHE: OnceLock<Mutex<HashMap<(u8, usize), Vec<u32>>>> = OnceLock::new();
+
 pub fn compile_rdna2_to_spirv(stage: ShaderStage, code_ptr: *const u32) -> Vec<u32> {
+    let stage_key = match stage {
+        ShaderStage::Vertex => 0u8,
+        ShaderStage::Fragment => 1u8,
+    };
+    let addr = code_ptr as usize;
+    let cache = SPIRV_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    if let Ok(guard) = cache.lock() {
+        if let Some(cached) = guard.get(&(stage_key, addr)) {
+            return cached.clone();
+        }
+    }
+
     let decoded = decode_rdna2_shader(code_ptr, 4096);
     let uses_texture = decoded.iter().any(|inst| matches!(inst, Rdna2Inst::ImageSample { .. }));
     println!(
@@ -195,10 +212,15 @@ pub fn compile_rdna2_to_spirv(stage: ShaderStage, code_ptr: *const u32) -> Vec<u
         uses_texture
     );
 
-    match stage {
+    let spv = match stage {
         ShaderStage::Vertex => emit_dynamic_rdna2_vertex_spirv(&decoded),
         ShaderStage::Fragment => emit_dynamic_textured_fragment_spirv(&decoded, uses_texture),
+    };
+
+    if let Ok(mut guard) = cache.lock() {
+        guard.insert((stage_key, addr), spv.clone());
     }
+    spv
 }
 fn emit_dynamic_textured_fragment_spirv(insts: &[Rdna2Inst], uses_texture: bool) -> Vec<u32> {
     let next_id = std::cell::Cell::new(24u32);
@@ -418,6 +440,7 @@ fn emit_dynamic_rdna2_vertex_spirv(insts: &[Rdna2Inst]) -> Vec<u32> {
             }
         }
     };
+
     for inst in insts {
         match *inst {
             Rdna2Inst::VMovB32 { vdst, src0 } => {
