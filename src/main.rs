@@ -236,21 +236,21 @@ fn run_graphical_title_picker(
                     ..
                 } => return None,
                 Event::KeyDown {
-                    keycode: Some(Keycode::Up | Keycode::W),
+                    keycode: Some(Keycode::Up | Keycode::Left | Keycode::W | Keycode::A),
                     ..
                 }
                 | Event::GamepadButtonDown {
-                    button: Button::DPadUp,
+                    button: Button::DPadUp | Button::DPadLeft,
                     ..
                 } => {
                     selected = if selected == 0 { paths.len() - 1 } else { selected - 1 };
                 }
                 Event::KeyDown {
-                    keycode: Some(Keycode::Down | Keycode::S),
+                    keycode: Some(Keycode::Down | Keycode::Right | Keycode::S | Keycode::D),
                     ..
                 }
                 | Event::GamepadButtonDown {
-                    button: Button::DPadDown,
+                    button: Button::DPadDown | Button::DPadRight,
                     ..
                 } => {
                     selected = (selected + 1) % paths.len();

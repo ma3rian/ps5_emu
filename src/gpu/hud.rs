@@ -1,7 +1,7 @@
 use crate::hle::nid_stats;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 static HUD_VISIBLE: AtomicBool = AtomicBool::new(true);
 static VSYNC_ENABLED: AtomicBool = AtomicBool::new(true);
@@ -76,7 +76,7 @@ pub fn record_draw_and_build_vertices(
         return Vec::new();
     }
 
-    let mut verts: Vec<f32> = Vec::with_capacity(8192 * 8);
+    let mut verts: Vec<f32> = Vec::with_capacity(12288 * 8);
 
     if is_hud_visible() {
         let (resolved, stubbed, db_total) = nid_stats();
@@ -87,38 +87,29 @@ pub fn record_draw_and_build_vertices(
             format!("FPS: {:5.1} ({:4.1} MS)  VSYNC: {}", metrics.fps_smooth, metrics.frame_ms, sync_label),
             format!("PM4 DRAWS: {}   PIPELINES: {}", metrics.total_draws, cached_pipelines),
             format!("NIDS: {} HLE / {} STUB ({} DB)", resolved, stubbed, db_total),
-            "F1 HUD  F2 VSYNC  F11 FULL  F12 SHOT".to_string(),
+            "F1 HUD  F2 VSYNC  F11 FULL  F12 SHOT  ESC MENU".to_string(),
         ];
 
-        push_rect(&mut verts, screen_w, screen_h, 16.0, 16.0, 504.0, 124.0, [0.02, 0.04, 0.09, 0.85]);
-        push_rect(&mut verts, screen_w, screen_h, 16.0, 16.0, 504.0, 4.0, [0.10, 0.55, 1.0, 1.0]);
+        push_rect(&mut verts, screen_w, screen_h, 16.0, 16.0, 520.0, 124.0, [0.02, 0.04, 0.10, 0.84]);
+        push_rect(&mut verts, screen_w, screen_h, 16.0, 16.0, 520.0, 3.0, [0.15, 0.65, 1.0, 1.0]);
 
         for (row_idx, text) in lines.iter().enumerate() {
             let color = match row_idx {
-                0 => [0.35, 0.80, 1.0, 1.0],
-                1 => [0.25, 0.95, 0.55, 1.0],
-                4 => [0.65, 0.75, 0.90, 1.0],
-                _ => [0.92, 0.95, 1.0, 1.0],
+                0 => [0.40, 0.85, 1.0, 1.0],
+                1 => [0.30, 0.95, 0.60, 1.0],
+                4 => [0.70, 0.80, 0.95, 1.0],
+                _ => [0.95, 0.97, 1.0, 1.0],
             };
-            draw_text(
-                &mut verts,
-                screen_w,
-                screen_h,
-                28.0,
-                30.0 + (row_idx as f32) * 21.0,
-                1.5,
-                text,
-                color,
-            );
+            draw_ps5_text(&mut verts, screen_w, screen_h, 28.0, 30.0 + (row_idx as f32) * 21.0, 1.45, text, color);
         }
     }
 
     if let Some(toast) = active_toast {
-        let box_w = 360.0;
-        let bx = screen_w - box_w - 20.0;
-        push_rect(&mut verts, screen_w, screen_h, bx, 16.0, box_w, 42.0, [0.03, 0.08, 0.16, 0.92]);
-        push_rect(&mut verts, screen_w, screen_h, bx, 16.0, 6.0, 42.0, [0.20, 0.95, 0.60, 1.0]);
-        draw_text(&mut verts, screen_w, screen_h, bx + 18.0, 30.0, 1.5, &toast, [0.95, 1.0, 0.95, 1.0]);
+        let box_w = 370.0;
+        let bx = screen_w - box_w - 24.0;
+        push_rect(&mut verts, screen_w, screen_h, bx, 20.0, box_w, 44.0, [0.04, 0.08, 0.18, 0.94]);
+        push_rect(&mut verts, screen_w, screen_h, bx, 20.0, 5.0, 44.0, [0.25, 0.85, 1.0, 1.0]);
+        draw_ps5_text(&mut verts, screen_w, screen_h, bx + 18.0, 34.0, 1.5, &toast, [0.96, 0.99, 1.0, 1.0]);
     }
 
     verts
@@ -129,103 +120,218 @@ pub fn build_launcher_ui_vertices(
     items: &[(String, String)],
     selected_idx: usize,
 ) -> Vec<f32> {
-    let mut verts: Vec<f32> = Vec::with_capacity(16384 * 8);
+    let mut verts: Vec<f32> = Vec::with_capacity(48000 * 8);
+    let t = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs_f32()).unwrap_or(0.0);
 
-    let card_w = (screen_w - 160.0).clamp(640.0, 1080.0);
-    let card_x = (screen_w - card_w) * 0.5;
-    let card_y = 64.0;
-    let card_h = screen_h - 128.0;
-
-    push_rect(&mut verts, screen_w, screen_h, card_x, card_y, card_w, card_h, [0.03, 0.05, 0.11, 0.96]);
-    push_rect(&mut verts, screen_w, screen_h, card_x, card_y, card_w, 6.0, [0.12, 0.58, 1.0, 1.0]);
-
-    draw_text(
-        &mut verts,
-        screen_w,
-        screen_h,
-        card_x + 32.0,
-        card_y + 28.0,
-        2.4,
-        "PS5_EMU  -  PLAYSTATION 5 SYSTEM LAUNCHER",
-        [0.35, 0.82, 1.0, 1.0],
-    );
-    draw_text(
-        &mut verts,
-        screen_w,
-        screen_h,
-        card_x + 32.0,
-        card_y + 62.0,
-        1.5,
-        "VULKAN 1.4 DYNAMIC RENDERING  |  42,997 SONY NIDS  |  RDNA 2 -> SPIR-V",
-        [0.62, 0.72, 0.88, 1.0],
-    );
-    push_rect(&mut verts, screen_w, screen_h, card_x + 32.0, card_y + 88.0, card_w - 64.0, 2.0, [0.15, 0.25, 0.42, 1.0]);
-
-    let list_start_y = card_y + 112.0;
-    let row_h = 46.0;
-    let max_visible = (((card_h - 190.0) / row_h).floor() as usize).max(1);
-    let scroll_offset = if selected_idx >= max_visible {
-        selected_idx + 1 - max_visible
-    } else {
-        0
-    };
-
-    for (vis_row, (idx, (title, meta))) in items
-        .iter()
-        .enumerate()
-        .skip(scroll_offset)
-        .take(max_visible)
-        .enumerate()
-    {
-        let ry = list_start_y + (vis_row as f32) * row_h;
-        let is_sel = idx == selected_idx;
-
-        if is_sel {
-            push_rect(&mut verts, screen_w, screen_h, card_x + 28.0, ry, card_w - 56.0, row_h - 6.0, [0.11, 0.36, 0.78, 0.95]);
-            push_rect(&mut verts, screen_w, screen_h, card_x + 28.0, ry, 6.0, row_h - 6.0, [0.30, 0.88, 1.0, 1.0]);
-        } else {
-            push_rect(&mut verts, screen_w, screen_h, card_x + 28.0, ry, card_w - 56.0, row_h - 6.0, [0.06, 0.09, 0.18, 0.85]);
-        }
-
-        let label = format!("{}  {}", if is_sel { ">" } else { " " }, title);
-        draw_text(
-            &mut verts,
-            screen_w,
-            screen_h,
-            card_x + 44.0,
-            ry + 12.0,
-            1.8,
-            &label,
-            if is_sel { [1.0, 1.0, 1.0, 1.0] } else { [0.85, 0.90, 0.98, 1.0] },
-        );
-
-        let meta_x = card_x + card_w - 220.0;
-        draw_text(
-            &mut verts,
-            screen_w,
-            screen_h,
-            meta_x,
-            ry + 14.0,
-            1.5,
-            meta,
-            if is_sel { [0.55, 0.95, 1.0, 1.0] } else { [0.55, 0.65, 0.80, 1.0] },
-        );
+    let bands = 14;
+    for i in 0..bands {
+        let f = (i as f32) / (bands as f32);
+        let y = f * screen_h;
+        let h = (screen_h / (bands as f32)) + 2.0;
+        let col = [
+            0.015 + f * 0.025,
+            0.030 + f * 0.055,
+            0.095 + (1.0 - (f - 0.45).abs()) * 0.14,
+            1.0,
+        ];
+        push_rect(&mut verts, screen_w, screen_h, 0.0, y, screen_w, h, col);
     }
 
-    let footer_y = card_y + card_h - 42.0;
-    push_rect(&mut verts, screen_w, screen_h, card_x + 32.0, footer_y - 12.0, card_w - 64.0, 2.0, [0.15, 0.25, 0.42, 1.0]);
-    draw_text(
+    let wave_steps = 48;
+    let step_w = screen_w / (wave_steps as f32);
+    for s in 0..wave_steps {
+        let fx = (s as f32) / (wave_steps as f32);
+        let wy = screen_h * 0.44 + (fx * 5.5 + t * 0.9).sin() * 48.0;
+        push_rect(&mut verts, screen_w, screen_h, (s as f32) * step_w, wy, step_w + 1.0, 110.0, [0.06, 0.22, 0.48, 0.35]);
+        push_rect(&mut verts, screen_w, screen_h, (s as f32) * step_w, wy + 24.0, step_w + 1.0, 4.0, [0.22, 0.68, 1.0, 0.65]);
+    }
+
+    for p in 0..26 {
+        let pf = p as f32;
+        let px = ((pf * 173.0 + t * (14.0 + (p % 5) as f32 * 4.0)) % (screen_w - 40.0)) + 20.0;
+        let py = ((pf * 97.0 + (t * 0.6 + pf).sin() * 24.0) % (screen_h - 80.0)).abs() + 40.0;
+        let sz = if p % 3 == 0 { 4.0 } else { 2.5 };
+        let col = if p % 2 == 0 { [0.95, 0.82, 0.45, 0.85] } else { [0.45, 0.85, 1.0, 0.85] };
+        push_rect(&mut verts, screen_w, screen_h, px, py, sz, sz, col);
+    }
+
+    push_rect(&mut verts, screen_w, screen_h, 48.0, 28.0, 68.0, 30.0, [0.95, 0.97, 1.0, 1.0]);
+    draw_ps5_text(&mut verts, screen_w, screen_h, 58.0, 36.0, 1.7, "PS5", [0.03, 0.07, 0.18, 1.0]);
+    draw_ps5_text(&mut verts, screen_w, screen_h, 144.0, 36.0, 1.85, "GAMES", [1.0, 1.0, 1.0, 1.0]);
+    push_rect(&mut verts, screen_w, screen_h, 144.0, 60.0, 82.0, 3.0, [0.35, 0.85, 1.0, 1.0]);
+    draw_ps5_text(&mut verts, screen_w, screen_h, 256.0, 36.0, 1.85, "HOMEBREW", [0.55, 0.66, 0.82, 1.0]);
+    draw_ps5_text(&mut verts, screen_w, screen_h, 405.0, 36.0, 1.85, "VULKAN 1.4", [0.55, 0.66, 0.82, 1.0]);
+
+    let secs = (t as u64) % 86400;
+    let hh = (secs / 3600) % 24;
+    let mm = (secs / 60) % 60;
+    let clock_str = format!("{:02}:{:02}  RTX 4080S", hh, mm);
+    draw_ps5_text(&mut verts, screen_w, screen_h, screen_w - 250.0, 36.0, 1.65, &clock_str, [0.88, 0.93, 1.0, 1.0]);
+
+    let base_x = 64.0;
+    let base_y = 104.0;
+    let sel_size = 216.0;
+    let norm_size = 152.0;
+    let gap = 22.0;
+    let start_idx = selected_idx.saturating_sub(1);
+
+    let mut cur_x = base_x;
+    for (idx, (title, meta)) in items.iter().enumerate().skip(start_idx).take(6) {
+        let is_sel = idx == selected_idx;
+        let size = if is_sel { sel_size } else { norm_size };
+        let ty = if is_sel { base_y } else { base_y + 18.0 };
+
+        if cur_x + size > screen_w - 32.0 {
+            break;
+        }
+
+        if is_sel {
+            push_rect(&mut verts, screen_w, screen_h, cur_x - 8.0, ty - 8.0, size + 16.0, size + 16.0, [0.22, 0.68, 1.0, 0.45]);
+            push_rect(&mut verts, screen_w, screen_h, cur_x - 4.0, ty - 4.0, size + 8.0, size + 8.0, [0.96, 0.98, 1.0, 1.0]);
+        } else {
+            push_rect(&mut verts, screen_w, screen_h, cur_x - 2.0, ty - 2.0, size + 4.0, size + 4.0, [0.22, 0.34, 0.54, 0.70]);
+        }
+
+        draw_hd_tile_artwork(&mut verts, screen_w, screen_h, cur_x, ty, size, title, meta, is_sel);
+        cur_x += size + gap;
+    }
+
+    if let Some((sel_title, sel_meta)) = items.get(selected_idx) {
+        let hero_x = 68.0;
+        let hero_y = screen_h - 245.0;
+
+        push_rect(&mut verts, screen_w, screen_h, hero_x, hero_y, 76.0, 24.0, [0.92, 0.95, 1.0, 0.95]);
+        draw_ps5_text(&mut verts, screen_w, screen_h, hero_x + 12.0, hero_y + 5.0, 1.4, "PS5", [0.03, 0.06, 0.16, 1.0]);
+        draw_ps5_text(&mut verts, screen_w, screen_h, hero_x + 92.0, hero_y + 5.0, 1.5, sel_meta, [0.62, 0.85, 1.0, 1.0]);
+
+        draw_ps5_text(&mut verts, screen_w, screen_h, hero_x, hero_y + 38.0, 3.0, sel_title, [1.0, 1.0, 1.0, 1.0]);
+
+        let btn_y = hero_y + 92.0;
+        let is_save_mgr = sel_title.contains("SAVEDATA");
+        let btn_label = if is_save_mgr { "CLEAR SAVES" } else { "PLAY" };
+        let btn_w = if is_save_mgr { 230.0 } else { 190.0 };
+        push_rect(&mut verts, screen_w, screen_h, hero_x - 3.0, btn_y - 3.0, btn_w + 6.0, 52.0, [0.35, 0.82, 1.0, 0.65]);
+        push_rect(&mut verts, screen_w, screen_h, hero_x, btn_y, btn_w, 46.0, [0.96, 0.98, 1.0, 1.0]);
+        draw_ps5_text(&mut verts, screen_w, screen_h, hero_x + 42.0, btn_y + 14.0, 2.0, btn_label, [0.04, 0.08, 0.18, 1.0]);
+
+        push_rect(&mut verts, screen_w, screen_h, hero_x + btn_w + 18.0, btn_y, 54.0, 46.0, [0.14, 0.22, 0.36, 0.85]);
+        draw_ps5_text(&mut verts, screen_w, screen_h, hero_x + btn_w + 31.0, btn_y + 14.0, 2.0, "...", [0.95, 0.98, 1.0, 1.0]);
+    }
+
+    let bar_y = screen_h - 42.0;
+    push_rect(&mut verts, screen_w, screen_h, 0.0, bar_y - 10.0, screen_w, 52.0, [0.02, 0.04, 0.09, 0.78]);
+    draw_ps5_text(
         &mut verts,
         screen_w,
         screen_h,
-        card_x + 32.0,
-        footer_y,
-        1.5,
-        "UP/DOWN: SELECT   ENTER / CLICK: BOOT TITLE   F11: FULLSCREEN   ESC: QUIT",
-        [0.50, 0.85, 0.65, 1.0],
+        68.0,
+        bar_y + 4.0,
+        1.45,
+        "[X] ENTER: PLAY    [LEFT/RIGHT/UP/DOWN]: BROWSE    [DEL]: CLEAR SAVES    [F11]: FULLSCREEN",
+        [0.72, 0.84, 0.98, 1.0],
     );
 
     verts
+}
+fn draw_hd_tile_artwork(
+    verts: &mut Vec<f32>,
+    sw: f32,
+    sh: f32,
+    x: f32,
+    y: f32,
+    size: f32,
+    title: &str,
+    meta: &str,
+    is_sel: bool,
+) {
+    let theme = if title.contains("BREAKOUT") {
+        1
+    } else if title.contains("SAVEDATA") {
+        2
+    } else if meta.contains("DEMO") {
+        3
+    } else if title.contains("SUITE") || title.contains("MT") {
+        4
+    } else {
+        5
+    };
+
+    let grid = 16;
+    let cell = size / (grid as f32);
+    let bright = if is_sel { 1.0 } else { 0.78 };
+
+    for gy in 0..grid {
+        for gx in 0..grid {
+            let u = (gx as f32) / 15.0;
+            let v = (gy as f32) / 15.0;
+            let mut c = match theme {
+                1 => {
+                    if gy >= 2 && gy <= 5 && gx >= 2 && gx <= 13 && (gx % 3 != 0) {
+                        match gy {
+                            2 => [1.0, 0.25, 0.30, 1.0],
+                            3 => [1.0, 0.62, 0.18, 1.0],
+                            4 => [0.22, 0.90, 0.45, 1.0],
+                            _ => [0.25, 0.72, 1.0, 1.0],
+                        }
+                    } else if gy == 13 && gx >= 5 && gx <= 10 {
+                        [1.0, 0.78, 0.22, 1.0]
+                    } else if gy == 9 && gx == 8 {
+                        [1.0, 1.0, 1.0, 1.0]
+                    } else {
+                        [0.08 + u * 0.12, 0.05 + v * 0.14, 0.24 + (1.0 - v) * 0.25, 1.0]
+                    }
+                }
+                2 => {
+                    let dx = (gx as i32 - 7).abs();
+                    let dy = (gy as i32 - 7).abs();
+                    if dx <= 4 && dy <= 4 && (dx == 4 || dy == 4 || (dx <= 1 && dy <= 1)) {
+                        [0.25, 0.95, 0.62, 1.0]
+                    } else {
+                        [0.04 + u * 0.06, 0.16 + v * 0.18, 0.22 + (1.0 - u) * 0.16, 1.0]
+                    }
+                }
+                3 => {
+                    let wave = (u * 6.0 + v * 4.0).sin() * 0.5 + 0.5;
+                    [0.15 + wave * 0.75, 0.25 + (1.0 - u) * 0.65, 0.55 + v * 0.45, 1.0]
+                }
+                4 => {
+                    let dist = ((u - 0.5).powi(2) + (v - 0.5).powi(2)).sqrt();
+                    if dist < 0.22 {
+                        [0.45, 0.90, 1.0, 1.0]
+                    } else if dist < 0.36 {
+                        [0.18, 0.52, 0.98, 1.0]
+                    } else {
+                        [0.05 + u * 0.10, 0.12 + v * 0.16, 0.34 + (1.0 - dist) * 0.25, 1.0]
+                    }
+                }
+                _ => {
+                    let diag = ((gx + gy) % 4 == 0) as i32 as f32;
+                    [0.08 + u * 0.18 + diag * 0.06, 0.22 + v * 0.32, 0.56 + (1.0 - u) * 0.35, 1.0]
+                }
+            };
+            if gx + gy < 7 {
+                c[0] = (c[0] + 0.10).min(1.0);
+                c[1] = (c[1] + 0.12).min(1.0);
+                c[2] = (c[2] + 0.16).min(1.0);
+            }
+            c[0] *= bright;
+            c[1] *= bright;
+            c[2] *= bright;
+            push_rect(verts, sw, sh, x + (gx as f32) * cell, y + (gy as f32) * cell, cell + 0.5, cell + 0.5, c);
+        }
+    }
+
+    let badge = if title.contains("BREAKOUT") {
+        "BREAKOUT"
+    } else if title.contains("SAVEDATA") {
+        "SAVES"
+    } else if meta.contains("DEMO") {
+        "GPU DEMO"
+    } else {
+        "PS5 ELF"
+    };
+    push_rect(verts, sw, sh, x, y + size - 30.0, size, 30.0, [0.02, 0.04, 0.10, 0.82]);
+    draw_ps5_text(verts, sw, sh, x + 12.0, y + size - 21.0, 1.35, badge, [0.95, 0.98, 1.0, 1.0]);
 }
 
 fn push_rect(
@@ -242,7 +348,7 @@ fn push_rect(
     let y0 = (y / sh) * 2.0 - 1.0;
     let x1 = ((x + w) / sw) * 2.0 - 1.0;
     let y1 = ((y + h) / sh) * 2.0 - 1.0;
-    let z = if verts.is_empty() { 0.005f32 } else { 0.001f32 };
+    let z = if verts.is_empty() { 0.008f32 } else { 0.001f32 };
 
     let pts = [
         [x0, y0], [x1, y0], [x1, y1],
@@ -252,8 +358,7 @@ fn push_rect(
         verts.extend_from_slice(&[p[0], p[1], z, 1.0, col[0], col[1], col[2], col[3]]);
     }
 }
-
-fn draw_text(
+fn draw_ps5_text(
     verts: &mut Vec<f32>,
     sw: f32,
     sh: f32,
@@ -264,8 +369,10 @@ fn draw_text(
     col: [f32; 4],
 ) {
     let mut cx = start_x;
+    let px_w = scale * 0.82;
+    let px_h = scale * 1.18;
     for ch in text.chars() {
-        let glyph = glyph_8x8(ch.to_ascii_uppercase());
+        let glyph = glyph_ps5_8x8(ch.to_ascii_uppercase());
         for (ry, row_bits) in glyph.iter().enumerate() {
             for rx in 0..8 {
                 if (row_bits >> (7 - rx)) & 1 != 0 {
@@ -273,64 +380,64 @@ fn draw_text(
                         verts,
                         sw,
                         sh,
-                        cx + (rx as f32) * scale,
-                        start_y + (ry as f32) * scale,
-                        scale,
-                        scale,
+                        cx + (rx as f32) * px_w,
+                        start_y + (ry as f32) * px_h,
+                        px_w,
+                        px_h,
                         col,
                     );
                 }
             }
         }
-        cx += 8.0 * scale + 1.5;
+        cx += 8.0 * px_w + 1.8;
     }
 }
 
-fn glyph_8x8(c: char) -> [u8; 8] {
+fn glyph_ps5_8x8(c: char) -> [u8; 8] {
     match c {
-        '0' => [0x3C, 0x66, 0x6E, 0x76, 0x66, 0x66, 0x3C, 0x00],
-        '1' => [0x18, 0x38, 0x18, 0x18, 0x18, 0x18, 0x7E, 0x00],
-        '2' => [0x3C, 0x66, 0x06, 0x1C, 0x30, 0x66, 0x7E, 0x00],
-        '3' => [0x3C, 0x66, 0x06, 0x1C, 0x06, 0x66, 0x3C, 0x00],
-        '4' => [0x0E, 0x1E, 0x36, 0x66, 0x7F, 0x06, 0x0F, 0x00],
-        '5' => [0x7E, 0x60, 0x7C, 0x06, 0x06, 0x66, 0x3C, 0x00],
-        '6' => [0x1C, 0x30, 0x60, 0x7C, 0x66, 0x66, 0x3C, 0x00],
-        '7' => [0x7E, 0x66, 0x0C, 0x18, 0x18, 0x18, 0x18, 0x00],
-        '8' => [0x3C, 0x66, 0x66, 0x3C, 0x66, 0x66, 0x3C, 0x00],
-        '9' => [0x3C, 0x66, 0x66, 0x3E, 0x06, 0x0C, 0x38, 0x00],
-        'A' => [0x18, 0x3C, 0x66, 0x66, 0x7E, 0x66, 0x66, 0x00],
-        'B' => [0x7C, 0x66, 0x66, 0x7C, 0x66, 0x66, 0x7C, 0x00],
-        'C' => [0x3C, 0x66, 0x60, 0x60, 0x60, 0x66, 0x3C, 0x00],
-        'D' => [0x78, 0x6C, 0x66, 0x66, 0x66, 0x6C, 0x78, 0x00],
-        'E' => [0x7E, 0x60, 0x60, 0x78, 0x60, 0x60, 0x7E, 0x00],
-        'F' => [0x7E, 0x60, 0x60, 0x78, 0x60, 0x60, 0x60, 0x00],
-        'G' => [0x3C, 0x66, 0x60, 0x6E, 0x66, 0x66, 0x3E, 0x00],
-        'H' => [0x66, 0x66, 0x66, 0x7E, 0x66, 0x66, 0x66, 0x00],
+        '0' => [0x3C, 0x42, 0x46, 0x4A, 0x52, 0x62, 0x3C, 0x00],
+        '1' => [0x18, 0x38, 0x18, 0x18, 0x18, 0x18, 0x3C, 0x00],
+        '2' => [0x3C, 0x42, 0x02, 0x1C, 0x20, 0x40, 0x7E, 0x00],
+        '3' => [0x3C, 0x42, 0x02, 0x1C, 0x02, 0x42, 0x3C, 0x00],
+        '4' => [0x0C, 0x14, 0x24, 0x44, 0x7E, 0x04, 0x04, 0x00],
+        '5' => [0x7E, 0x40, 0x7C, 0x02, 0x02, 0x42, 0x3C, 0x00],
+        '6' => [0x1C, 0x20, 0x40, 0x7C, 0x42, 0x42, 0x3C, 0x00],
+        '7' => [0x7E, 0x02, 0x04, 0x08, 0x10, 0x10, 0x10, 0x00],
+        '8' => [0x3C, 0x42, 0x42, 0x3C, 0x42, 0x42, 0x3C, 0x00],
+        '9' => [0x3C, 0x42, 0x42, 0x3E, 0x02, 0x04, 0x38, 0x00],
+        'A' => [0x18, 0x24, 0x42, 0x42, 0x7E, 0x42, 0x42, 0x00],
+        'B' => [0x7C, 0x42, 0x42, 0x7C, 0x42, 0x42, 0x7C, 0x00],
+        'C' => [0x3C, 0x42, 0x40, 0x40, 0x40, 0x42, 0x3C, 0x00],
+        'D' => [0x78, 0x44, 0x42, 0x42, 0x42, 0x44, 0x78, 0x00],
+        'E' => [0x7E, 0x40, 0x40, 0x78, 0x40, 0x40, 0x7E, 0x00],
+        'F' => [0x7E, 0x40, 0x40, 0x78, 0x40, 0x40, 0x40, 0x00],
+        'G' => [0x3C, 0x42, 0x40, 0x4E, 0x42, 0x42, 0x3E, 0x00],
+        'H' => [0x42, 0x42, 0x42, 0x7E, 0x42, 0x42, 0x42, 0x00],
         'I' => [0x3C, 0x18, 0x18, 0x18, 0x18, 0x18, 0x3C, 0x00],
-        'K' => [0x66, 0x6C, 0x78, 0x70, 0x78, 0x6C, 0x66, 0x00],
-        'L' => [0x60, 0x60, 0x60, 0x60, 0x60, 0x60, 0x7E, 0x00],
-        'M' => [0x63, 0x77, 0x7F, 0x6B, 0x63, 0x63, 0x63, 0x00],
-        'N' => [0x66, 0x76, 0x7E, 0x7E, 0x6E, 0x66, 0x66, 0x00],
-        'O' => [0x3C, 0x66, 0x66, 0x66, 0x66, 0x66, 0x3C, 0x00],
-        'P' => [0x7C, 0x66, 0x66, 0x7C, 0x60, 0x60, 0x60, 0x00],
-        'Q' => [0x3C, 0x66, 0x66, 0x66, 0x6E, 0x3C, 0x06, 0x00],
-        'R' => [0x7C, 0x66, 0x66, 0x7C, 0x78, 0x6C, 0x66, 0x00],
-        'S' => [0x3C, 0x66, 0x60, 0x3C, 0x06, 0x66, 0x3C, 0x00],
+        'K' => [0x42, 0x44, 0x48, 0x70, 0x48, 0x44, 0x42, 0x00],
+        'L' => [0x40, 0x40, 0x40, 0x40, 0x40, 0x40, 0x7E, 0x00],
+        'M' => [0x42, 0x66, 0x5A, 0x42, 0x42, 0x42, 0x42, 0x00],
+        'N' => [0x42, 0x62, 0x52, 0x4A, 0x46, 0x42, 0x42, 0x00],
+        'O' => [0x3C, 0x42, 0x42, 0x42, 0x42, 0x42, 0x3C, 0x00],
+        'P' => [0x7C, 0x42, 0x42, 0x7C, 0x40, 0x40, 0x40, 0x00],
+        'Q' => [0x3C, 0x42, 0x42, 0x42, 0x4A, 0x44, 0x3A, 0x00],
+        'R' => [0x7C, 0x42, 0x42, 0x7C, 0x48, 0x44, 0x42, 0x00],
+        'S' => [0x3C, 0x42, 0x40, 0x3C, 0x02, 0x42, 0x3C, 0x00],
         'T' => [0x7E, 0x18, 0x18, 0x18, 0x18, 0x18, 0x18, 0x00],
-        'U' => [0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x3C, 0x00],
-        'V' => [0x66, 0x66, 0x66, 0x66, 0x66, 0x3C, 0x18, 0x00],
-        'W' => [0x63, 0x63, 0x63, 0x6B, 0x7F, 0x77, 0x63, 0x00],
-        'X' => [0x66, 0x66, 0x3C, 0x18, 0x3C, 0x66, 0x66, 0x00],
-        'Y' => [0x66, 0x66, 0x3C, 0x18, 0x18, 0x18, 0x18, 0x00],
+        'U' => [0x42, 0x42, 0x42, 0x42, 0x42, 0x42, 0x3C, 0x00],
+        'V' => [0x42, 0x42, 0x42, 0x42, 0x24, 0x24, 0x18, 0x00],
+        'W' => [0x42, 0x42, 0x42, 0x42, 0x5A, 0x66, 0x42, 0x00],
+        'X' => [0x42, 0x24, 0x18, 0x18, 0x18, 0x24, 0x42, 0x00],
+        'Y' => [0x42, 0x24, 0x18, 0x18, 0x18, 0x18, 0x18, 0x00],
         ':' => [0x00, 0x18, 0x18, 0x00, 0x18, 0x18, 0x00, 0x00],
         '.' => [0x00, 0x00, 0x00, 0x00, 0x00, 0x18, 0x18, 0x00],
         ',' => [0x00, 0x00, 0x00, 0x00, 0x00, 0x18, 0x18, 0x30],
-        '/' => [0x06, 0x0C, 0x18, 0x30, 0x60, 0x40, 0x00, 0x00],
-        '(' => [0x0C, 0x18, 0x30, 0x30, 0x30, 0x18, 0x0C, 0x00],
-        ')' => [0x30, 0x18, 0x0C, 0x0C, 0x0C, 0x18, 0x30, 0x00],
-        '[' => [0x3C, 0x30, 0x30, 0x30, 0x30, 0x30, 0x3C, 0x00],
-        ']' => [0x3C, 0x0C, 0x0C, 0x0C, 0x0C, 0x0C, 0x3C, 0x00],
-        '>' => [0x30, 0x18, 0x0C, 0x06, 0x0C, 0x18, 0x30, 0x00],
+        '/' => [0x04, 0x08, 0x10, 0x10, 0x20, 0x40, 0x00, 0x00],
+        '(' => [0x0C, 0x10, 0x20, 0x20, 0x20, 0x10, 0x0C, 0x00],
+        ')' => [0x30, 0x08, 0x04, 0x04, 0x04, 0x08, 0x30, 0x00],
+        '[' => [0x38, 0x20, 0x20, 0x20, 0x20, 0x20, 0x38, 0x00],
+        ']' => [0x1C, 0x04, 0x04, 0x04, 0x04, 0x04, 0x1C, 0x00],
+        '>' => [0x20, 0x10, 0x08, 0x04, 0x08, 0x10, 0x20, 0x00],
         '|' => [0x18, 0x18, 0x18, 0x18, 0x18, 0x18, 0x18, 0x00],
         '_' => [0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x7E, 0x00],
         '-' => [0x00, 0x00, 0x00, 0x7E, 0x00, 0x00, 0x00, 0x00],
