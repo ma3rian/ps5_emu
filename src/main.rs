@@ -309,10 +309,9 @@ fn run_graphical_title_picker(
                     repeat: false,
                     ..
                 } if paths.get(selected).map(|s| s == "--profile").unwrap_or(false) => {
-                    let cur = hle::net::current_profile_name();
-                    items[selected].0 = format!("TYPE NAME: {}_", cur);
+                    items[selected].0 = "TYPE NAME: _".to_string();
                     items[selected].1 = "[ENTER] SAVE   [ESC] CANCEL".to_string();
-                    editing_profile = Some(cur);
+                    editing_profile = Some(String::new());
                 }
                 Event::KeyDown {
                     keycode: Some(Keycode::Up | Keycode::Left | Keycode::W | Keycode::A),
