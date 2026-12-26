@@ -277,7 +277,7 @@ pub fn build_launcher_ui_vertices(
         68.0,
         bar_y + 4.0,
         1.45,
-        "[X] ENTER: PLAY    [LEFT/RIGHT/UP/DOWN]: BROWSE    [DEL]: CLEAR SAVES    [F11]: FULLSCREEN",
+        "[ENTER/CLICK]: PLAY   [RIGHT-CLICK TILE]: REMOVE/CLEAR   [E]: RENAME   [F11]: FULLSCREEN",
         [0.72, 0.84, 0.98, 1.0],
     );
 

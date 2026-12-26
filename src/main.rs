@@ -539,6 +539,45 @@ fn run_graphical_title_picker(
                     }
                 }
                 Event::MouseButtonDown {
+                    mouse_btn: MouseButton::Right,
+                    x,
+                    y,
+                    ..
+                } => {
+                    let (win_w, win_h) = window.size();
+                    let x = if win_w > 0 { x * 1280.0 / (win_w as f32) } else { x };
+                    let y = if win_h > 0 { y * 720.0 / (win_h as f32) } else { y };
+                    if y >= 100.0 && y <= 330.0 && x >= 64.0 && x <= 930.0 {
+                        let mut cur_x = 64.0f32 - scroll_pos;
+                        for idx in 0..paths.len() {
+                            if paths[idx].starts_with("--") {
+                                continue;
+                            }
+                            let size = if idx == selected { 216.0 } else { 152.0 };
+                            if x >= cur_x && x <= cur_x + size {
+                                let title_name = items[idx].0.clone();
+                                if items[idx].1.contains("[RECENT]") {
+                                    let _ = fs::remove_file("./save_data/recent_titles.txt");
+                                    gpu::hud::notify_save_activity(&format!("CLEARED RECENT: {}", title_name));
+                                } else {
+                                    let p = Path::new(&paths[idx]);
+                                    if p.starts_with("./games") || p.starts_with("games") {
+                                        let _ = fs::remove_file(p);
+                                    }
+                                    gpu::hud::notify_save_activity(&format!("REMOVED: {}", title_name));
+                                }
+                                let rebuilt = build_launcher_entries(search_dir);
+                                items = rebuilt.0;
+                                paths = rebuilt.1;
+                                selected = selected.min(paths.len().saturating_sub(1));
+                                scroll_pos = 0.0;
+                                break;
+                            }
+                            cur_x += size + 22.0;
+                        }
+                    }
+                }
+                Event::MouseButtonDown {
                     mouse_btn: MouseButton::Left,
                     x,
                     y,
