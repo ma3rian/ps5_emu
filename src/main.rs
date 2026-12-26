@@ -253,6 +253,14 @@ fn run_graphical_title_picker(
                     | Event::GamepadButtonDown { button: Button::DPadDown, .. } => {
                         calib_idx = (calib_idx + 1) % 5;
                     }
+                    Event::KeyDown { keycode: Some(Keycode::Left | Keycode::A), .. }
+                    | Event::GamepadButtonDown { button: Button::DPadLeft, .. } if calib_idx == 2 => {
+                        hle::pad::step_lightbar_palette(-1);
+                    }
+                    Event::KeyDown { keycode: Some(Keycode::Right | Keycode::D), .. }
+                    | Event::GamepadButtonDown { button: Button::DPadRight, .. } if calib_idx == 2 => {
+                        hle::pad::step_lightbar_palette(1);
+                    }
                     Event::MouseMotion { x, y, .. } => {
                         let (win_w, win_h) = window.size();
                         let mx = if win_w > 0 { x * 1280.0 / (win_w as f32) } else { x };
@@ -269,6 +277,12 @@ fn run_graphical_title_picker(
                         if mx >= 590.0 && mx <= 1190.0 && my >= 162.0 && my <= 482.0 {
                             let r = ((my - 162.0) / 64.0).floor() as usize;
                             if r < 5 { calib_idx = r; act_cal = true; }
+                        } else if mx >= 590.0 && mx <= 1192.0 && my >= 516.0 && my <= 558.0 {
+                            let swatch = ((mx - 590.0) / 33.4).floor() as usize;
+                            if swatch < hle::pad::RGB_PALETTE.len() {
+                                calib_idx = 2;
+                                hle::pad::set_custom_lightbar_rgb(hle::pad::RGB_PALETTE[swatch]);
+                            }
                         }
                     }
                     Event::KeyDown { keycode: Some(Keycode::Return | Keycode::Space), repeat: false, .. }
@@ -288,6 +302,7 @@ fn run_graphical_title_picker(
                             hle::pad::cycle_deadzone();
                         }
                         2 => {
+                            hle::pad::step_lightbar_palette(1);
                             hle::pad::cycle_controller_special_mode();
                         }
                         3 => {
@@ -886,6 +901,11 @@ fn run_graphical_title_picker(
             ("QUIT EMULATOR".to_string(), "EXIT".to_string()),
         ];
         hle::pad::update_calibration_telemetry(active_gp.as_mut());
+        if let Some((r, g, b)) = hle::pad::take_pending_led() {
+            if let Some(ref mut gp) = active_gp {
+                let _ = gp.set_led(r, g, b);
+            }
+        }
         hle::video_out::render_launcher_frame(&items, selected, scroll_pos, focus_dots, menu_open, menu_idx, &menu_items, calib_open, calib_idx);
         frames_shown = frames_shown.saturating_add(1);
         thread::sleep(Duration::from_millis(16));

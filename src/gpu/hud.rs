@@ -375,12 +375,12 @@ pub fn build_launcher_ui_vertices(
         // Right-Side Device-Specific Calibration Controls
         let (spec_title, spec_val) = match cal.family {
             crate::hle::pad::ControllerFamily::DualSense => (
-                "DUALSENSE HAPTICS & LED",
-                match cal.special_mode { 0 => "PS5 BLUE", 1 => "EMERALD", _ => "SUNSET" },
+                "DUALSENSE LIGHTBAR RGB",
+                "PICK BELOW",
             ),
             crate::hle::pad::ControllerFamily::DualShock4 => (
-                "DUALSHOCK 4 LIGHTBAR",
-                match cal.special_mode { 0 => "PS4 BLUE", 1 => "EMERALD", _ => "SUNSET" },
+                "DUALSHOCK 4 LIGHTBAR RGB",
+                "PICK BELOW",
             ),
             crate::hle::pad::ControllerFamily::Nintendo => (
                 "SWITCH A/B & X/Y SWAP",
@@ -413,7 +413,30 @@ pub fn build_launcher_ui_vertices(
             let fg = if is_sel { [0.03, 0.07, 0.18, 1.0] } else { [0.95, 0.98, 1.0, 1.0] };
             let vfg = if is_sel { [0.08, 0.38, 0.78, 1.0] } else { [0.40, 0.88, 1.0, 1.0] };
             draw_ps5_text(&mut verts, screen_w, screen_h, rx + 20.0, ry + 17.0, 1.5, lbl, fg);
-            draw_ps5_text(&mut verts, screen_w, screen_h, rx + rw - 190.0, ry + 17.0, 1.45, val, vfg);
+            if i == 2 && (cal.family == crate::hle::pad::ControllerFamily::DualShock4 || cal.family == crate::hle::pad::ControllerFamily::DualSense || cal.family == crate::hle::pad::ControllerFamily::None) {
+                let cr = ((cal.custom_rgb >> 16) & 0xFF) as f32 / 255.0;
+                let cg = ((cal.custom_rgb >> 8) & 0xFF) as f32 / 255.0;
+                let cb = (cal.custom_rgb & 0xFF) as f32 / 255.0;
+                push_rect(&mut verts, screen_w, screen_h, rx + rw - 110.0, ry + 12.0, 84.0, 28.0, [cr, cg, cb, 1.0]);
+            } else {
+                draw_ps5_text(&mut verts, screen_w, screen_h, rx + rw - 190.0, ry + 17.0, 1.45, val, vfg);
+            }
+        }
+
+        // 18-Swatch Interactive RGB Lightbar Palette Bar
+        draw_ps5_text(&mut verts, screen_w, screen_h, 590.0, 496.0, 1.3, "RGB LIGHTBAR PALETTE (CLICK OR LEFT/RIGHT ON ROW 3):", [0.70, 0.84, 1.0, 1.0]);
+        for (pi, &hex) in crate::hle::pad::RGB_PALETTE.iter().enumerate() {
+            let sx = 590.0 + (pi as f32) * 33.4;
+            let sy = 520.0;
+            let sw = 29.0;
+            let sh = 34.0;
+            if hex == cal.custom_rgb {
+                push_rect(&mut verts, screen_w, screen_h, sx - 3.0, sy - 3.0, sw + 6.0, sh + 6.0, [1.0, 1.0, 1.0, 1.0]);
+            }
+            let r = ((hex >> 16) & 0xFF) as f32 / 255.0;
+            let g = ((hex >> 8) & 0xFF) as f32 / 255.0;
+            let b = (hex & 0xFF) as f32 / 255.0;
+            push_rect(&mut verts, screen_w, screen_h, sx, sy, sw, sh, [r, g, b, 1.0]);
         }
 
         draw_ps5_text(&mut verts, screen_w, screen_h, 88.0, screen_h - 68.0, 1.4, "SUPPORTS USB & BLUETOOTH: DUALSENSE, DUALSHOCK 4, XBOX, SWITCH PRO, 8BITDO & HID", [0.65, 0.80, 0.96, 1.0]);

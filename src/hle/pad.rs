@@ -255,6 +255,7 @@ pub struct ControllerCalState {
     pub offset_ry: i32,
     pub deadzone_pct: u8,
     pub special_mode: u8,
+    pub custom_rgb: u32,
     pub active_buttons: String,
 }
 
@@ -278,6 +279,7 @@ pub fn cal_state() -> &'static Mutex<ControllerCalState> {
             offset_ry: 0,
             deadzone_pct: 10,
             special_mode: 0,
+            custom_rgb: 0x0018_68FF,
             active_buttons: "NONE".to_string(),
         };
         if let Ok(txt) = std::fs::read_to_string("./save_data/controller_cal.txt") {
@@ -289,6 +291,7 @@ pub fn cal_state() -> &'static Mutex<ControllerCalState> {
                 st.offset_ry = vals[3];
                 st.deadzone_pct = vals[4].clamp(0, 35) as u8;
                 st.special_mode = vals[5].clamp(0, 2) as u8;
+                if vals.len() >= 7 { st.custom_rgb = (vals[6] as u32) & 0x00FF_FFFF; LIGHTBAR_RGB.store(st.custom_rgb, Ordering::SeqCst); LIGHTBAR_DIRTY.store(1, Ordering::SeqCst); }
             }
         }
         Mutex::new(st)
@@ -298,9 +301,9 @@ pub fn cal_state() -> &'static Mutex<ControllerCalState> {
 fn save_cal_to_disk(st: &ControllerCalState) {
     let _ = std::fs::create_dir_all("./save_data");
     let data = format!(
-        "{} {} {} {} {} {}
+        "{} {} {} {} {} {} {}
 ",
-        st.offset_lx, st.offset_ly, st.offset_rx, st.offset_ry, st.deadzone_pct, st.special_mode
+        st.offset_lx, st.offset_ly, st.offset_rx, st.offset_ry, st.deadzone_pct, st.special_mode, st.custom_rgb
     );
     let _ = std::fs::write("./save_data/controller_cal.txt", data);
 }
@@ -424,4 +427,35 @@ pub fn trigger_test_rumble() {
     RUMBLE_LARGE.store(190, Ordering::SeqCst);
     RUMBLE_SMALL.store(190, Ordering::SeqCst);
     RUMBLE_DIRTY.store(1, Ordering::SeqCst);
+}
+
+pub const RGB_PALETTE: [u32; 18] = [
+    0xFF0022, 0xFF4500, 0xFF8C00, 0xFFD700, 0x9ACD32, 0x00E640,
+    0x00FA9A, 0x00E5FF, 0x0088FF, 0x1868FF, 0x4B0082, 0x8A2BE2,
+    0xD500F9, 0xFF1493, 0xFF69B4, 0xFFFFFF, 0x88AACC, 0x000000,
+];
+
+pub fn set_custom_lightbar_rgb(rgb: u32) {
+    let clean = rgb & 0x00FF_FFFF;
+    let mut st = cal_state().lock().unwrap();
+    st.custom_rgb = clean;
+    LIGHTBAR_RGB.store(clean, Ordering::SeqCst);
+    LIGHTBAR_DIRTY.store(1, Ordering::SeqCst);
+    save_cal_to_disk(&st);
+}
+
+pub fn step_lightbar_palette(delta: isize) {
+    let cur = cal_state().lock().unwrap().custom_rgb;
+    let idx = RGB_PALETTE.iter().position(|&c| c == cur).unwrap_or(9) as isize;
+    let next = (idx + delta).rem_euclid(RGB_PALETTE.len() as isize) as usize;
+    set_custom_lightbar_rgb(RGB_PALETTE[next]);
+}
+
+pub fn take_pending_led() -> Option<(u8, u8, u8)> {
+    if LIGHTBAR_DIRTY.swap(0, Ordering::SeqCst) != 0 {
+        let rgb = LIGHTBAR_RGB.load(Ordering::SeqCst);
+        Some((((rgb >> 16) & 0xFF) as u8, ((rgb >> 8) & 0xFF) as u8, (rgb & 0xFF) as u8))
+    } else {
+        None
+    }
 }
