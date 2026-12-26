@@ -225,7 +225,6 @@ fn run_graphical_title_picker(
 
     loop {
         for event in event_pump.poll_iter() {
-            if let Some(ref mut buf) = editing_profile {
                 if menu_open {
                 let mut activate_menu = false;
                 match event {
@@ -291,6 +290,7 @@ fn run_graphical_title_picker(
                 }
                 continue;
             }
+            if let Some(ref mut buf) = editing_profile {
             match event {
                     Event::Quit { .. } => unsafe { libc::_exit(0); },
                     Event::KeyDown { keycode: Some(Keycode::Escape), .. } => {
