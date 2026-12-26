@@ -221,7 +221,31 @@ fn run_graphical_title_picker(
     let mut menu_open = false;
     let mut menu_focused = false;
     let mut menu_idx: usize = 0;
+    let mut keymap_open = false;
     let mut keymap_idx: usize = 0;
+    let mut keymap_waiting = false;
+    let mut keymap_nordic = true;
+    let mut keymap_binds: Vec<(String, String)> = vec![
+        ("CROSS (X)".to_string(), "SPACE".to_string()),
+        ("CIRCLE (O)".to_string(), "C".to_string()),
+        ("SQUARE".to_string(), "X".to_string()),
+        ("TRIANGLE".to_string(), "Z".to_string()),
+        ("D-PAD UP".to_string(), "UP".to_string()),
+        ("D-PAD DOWN".to_string(), "DOWN".to_string()),
+        ("D-PAD LEFT".to_string(), "LEFT".to_string()),
+        ("D-PAD RIGHT".to_string(), "RIGHT".to_string()),
+    ];
+    if let Ok(saved_km) = fs::read_to_string("./save_data/keymap.txt") {
+        for line in saved_km.lines() {
+            if let Some(val) = line.strip_prefix("NORDIC=") {
+                keymap_nordic = val.trim() == "1";
+            } else if let Some((k, v)) = line.split_once('=') {
+                if let Some(entry) = keymap_binds.iter_mut().find(|(lbl, _)| lbl == k.trim()) {
+                    entry.1 = v.trim().to_string();
+                }
+            }
+        }
+    }
     let mut audio_enabled = true;
     let mut calibrated = false;
     let mut calib_open = false;
@@ -230,7 +254,112 @@ fn run_graphical_title_picker(
 
     loop {
         for event in event_pump.poll_iter() {
-                if calib_open {
+                if keymap_open {
+                let total_rows = keymap_binds.len() + 3;
+                let mut act_km = false;
+                if keymap_waiting {
+                    if let Event::KeyDown { keycode: Some(kc), repeat: false, .. } = event {
+                        if kc == Keycode::Escape {
+                            keymap_waiting = false;
+                        } else if keymap_idx >= 1 && keymap_idx <= keymap_binds.len() {
+                            let label = match kc {
+                                Keycode::Space => "SPACE".to_string(),
+                                Keycode::Return => "ENTER".to_string(),
+                                Keycode::Up => "UP".to_string(),
+                                Keycode::Down => "DOWN".to_string(),
+                                Keycode::Left => "LEFT".to_string(),
+                                Keycode::Right => "RIGHT".to_string(),
+                                Keycode::LShift | Keycode::RShift => "SHIFT".to_string(),
+                                Keycode::LCtrl | Keycode::RCtrl => "CTRL".to_string(),
+                                Keycode::Tab => "TAB".to_string(),
+                                Keycode::LeftBracket => if keymap_nordic { "AA".to_string() } else { "[".to_string() },
+                                Keycode::Semicolon => if keymap_nordic { "OE".to_string() } else { ";".to_string() },
+                                Keycode::Apostrophe => if keymap_nordic { "AE".to_string() } else { "'".to_string() },
+                                _ => kc.name().to_ascii_uppercase(),
+                            };
+                            keymap_binds[keymap_idx - 1].1 = label;
+                            keymap_waiting = false;
+                            let _ = fs::create_dir_all("./save_data");
+                            let mut dump = format!("NORDIC={}
+", if keymap_nordic { 1 } else { 0 });
+                            for (b, k) in &keymap_binds { dump.push_str(&format!("{}={}
+", b, k)); }
+                            let _ = fs::write("./save_data/keymap.txt", dump);
+                            gpu::hud::notify_save_activity("KEY BINDING SAVED");
+                        }
+                    }
+                    continue;
+                }
+                match event {
+                    Event::Quit { .. } => unsafe { libc::_exit(0); },
+                    Event::KeyDown { keycode: Some(Keycode::Escape), repeat: false, .. }
+
+                    | Event::GamepadButtonDown { button: Button::East | Button::Guide, .. } => { keymap_open = false; }
+                    Event::KeyDown { keycode: Some(Keycode::Up | Keycode::W), .. }
+                    | Event::GamepadButtonDown { button: Button::DPadUp, .. } => {
+                        keymap_idx = if keymap_idx == 0 { total_rows - 1 } else { keymap_idx - 1 };
+                    }
+                    Event::KeyDown { keycode: Some(Keycode::Down | Keycode::S), .. }
+                    | Event::GamepadButtonDown { button: Button::DPadDown, .. } => {
+                        keymap_idx = (keymap_idx + 1) % total_rows;
+                    }
+                    Event::KeyDown { keycode: Some(Keycode::Left | Keycode::Right), repeat: false, .. } if keymap_idx == 0 => {
+                        keymap_nordic = !keymap_nordic;
+                    }
+                    Event::MouseMotion { x, y, .. } => {
+                        let (win_w, win_h) = window.size();
+                        let mx = if win_w > 0 { x * 1280.0 / (win_w as f32) } else { x };
+                        let my = if win_h > 0 { y * 720.0 / (win_h as f32) } else { y };
+                        if mx >= 600.0 && mx <= 1190.0 && my >= 142.0 && my <= 142.0 + (total_rows as f32) * 44.0 {
+                            let r = ((my - 142.0) / 44.0).floor() as usize;
+                            if r < total_rows { keymap_idx = r; }
+                        }
+                    }
+                    Event::MouseButtonDown { mouse_btn: MouseButton::Left, x, y, .. } => {
+                        let (win_w, win_h) = window.size();
+                        let mx = if win_w > 0 { x * 1280.0 / (win_w as f32) } else { x };
+                        let my = if win_h > 0 { y * 720.0 / (win_h as f32) } else { y };
+                        if mx >= 600.0 && mx <= 1190.0 && my >= 142.0 && my <= 142.0 + (total_rows as f32) * 44.0 {
+                            let r = ((my - 142.0) / 44.0).floor() as usize;
+                            if r < total_rows { keymap_idx = r; act_km = true; }
+                        }
+                    }
+                    Event::KeyDown { keycode: Some(Keycode::Return | Keycode::Space), repeat: false, .. }
+                    | Event::GamepadButtonDown { button: Button::South, .. } => { act_km = true; }
+                    _ => {}
+                }
+                if act_km {
+                    if keymap_idx == 0 {
+                        keymap_nordic = !keymap_nordic;
+                        let _ = fs::create_dir_all("./save_data");
+                        let mut dump = format!("NORDIC={}
+", if keymap_nordic { 1 } else { 0 });
+                        for (b, k) in &keymap_binds { dump.push_str(&format!("{}={}
+", b, k)); }
+                        let _ = fs::write("./save_data/keymap.txt", dump);
+                        gpu::hud::notify_save_activity(if keymap_nordic { "LAYOUT: NORDIC QWERTY" } else { "LAYOUT: US ANSI QWERTY" });
+                    } else if keymap_idx >= 1 && keymap_idx <= keymap_binds.len() {
+                        keymap_waiting = true;
+                    } else if keymap_idx == keymap_binds.len() + 1 {
+                        keymap_binds = vec![
+                            ("CROSS (X)".to_string(), "SPACE".to_string()),
+                            ("CIRCLE (O)".to_string(), "C".to_string()),
+                            ("SQUARE".to_string(), "X".to_string()),
+                            ("TRIANGLE".to_string(), "Z".to_string()),
+                            ("D-PAD UP".to_string(), "UP".to_string()),
+                            ("D-PAD DOWN".to_string(), "DOWN".to_string()),
+                            ("D-PAD LEFT".to_string(), "LEFT".to_string()),
+                            ("D-PAD RIGHT".to_string(), "RIGHT".to_string()),
+                        ];
+                        let _ = fs::remove_file("./save_data/keymap.txt");
+                        gpu::hud::notify_save_activity("KEYMAP RESET TO DEFAULTS");
+                    } else {
+                        keymap_open = false;
+                    }
+                }
+                continue;
+            }
+            if calib_open {
                 let mut act_cal = false;
                 match event {
                     Event::Quit { .. } => unsafe { libc::_exit(0); },
@@ -366,11 +495,10 @@ fn run_graphical_title_picker(
                     match menu_idx {
                         0 => { menu_open = false; calib_open = true; calib_idx = 0; }
                         1 => {
-                            keymap_idx = (keymap_idx + 1) % 2;
-                            let _ = fs::create_dir_all("./save_data");
-                            let _ = fs::write("./save_data/keymap.txt", format!("{}
-", keymap_idx));
-                            gpu::hud::notify_save_activity(if keymap_idx == 0 { "KEYMAP: WASD" } else { "KEYMAP: ARCADE" });
+                            menu_open = false;
+                            keymap_open = true;
+                            keymap_idx = 0;
+                            keymap_waiting = false;
                         }
                         2 => {
                             let next = !gpu::hud::is_vsync_enabled();
@@ -906,7 +1034,7 @@ fn run_graphical_title_picker(
         }
         let menu_items = vec![
             ("CALIBRATE CONTROLLER".to_string(), if calibrated { "CENTERED OK".to_string() } else { "RUN CALIB".to_string() }),
-            ("KEYBOARD BUTTONS".to_string(), if keymap_idx == 0 { "WASD + ARROWS".to_string() } else { "ARCADE ZXCV".to_string() }),
+            ("KEYMAP".to_string(), if keymap_nordic { "NORDIC QWERTY".to_string() } else { "US ANSI QWERTY".to_string() }),
             ("V-SYNC".to_string(), if gpu::hud::is_vsync_enabled() { "ON (60 FPS)".to_string() } else { "OFF (UNCAP)".to_string() }),
             ("TELEMETRY HUD".to_string(), if gpu::hud::is_hud_visible() { "VISIBLE".to_string() } else { "HIDDEN".to_string() }),
             ("DISPLAY MODE".to_string(), if is_fullscreen { "FULLSCREEN".to_string() } else { "WINDOWED".to_string() }),
@@ -919,7 +1047,7 @@ fn run_graphical_title_picker(
                 let _ = gp.set_led(r, g, b);
             }
         }
-        hle::video_out::render_launcher_frame(&items, selected, scroll_pos, focus_dots, menu_open, menu_focused, menu_idx, &menu_items, calib_open, calib_idx);
+        hle::video_out::render_launcher_frame(&items, selected, scroll_pos, focus_dots, menu_open, menu_focused, menu_idx, &menu_items, calib_open, calib_idx, keymap_open, keymap_idx, keymap_waiting, keymap_nordic, &keymap_binds);
         frames_shown = frames_shown.saturating_add(1);
         if !gpu::hud::is_vsync_enabled() {
             thread::sleep(Duration::from_millis(2));

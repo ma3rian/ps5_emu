@@ -128,6 +128,11 @@ pub fn build_launcher_ui_vertices(
     menu_items: &[(String, String)],
     calib_open: bool,
     calib_idx: usize,
+    keymap_open: bool,
+    keymap_idx: usize,
+    keymap_waiting: bool,
+    keymap_nordic: bool,
+    keymap_binds: &[(String, String)],
 ) -> Vec<f32> {
     let screen_w = 1280.0f32;
     let screen_h = 720.0f32;
@@ -190,7 +195,7 @@ pub fn build_launcher_ui_vertices(
     let sys_bg = if active_menu_btn { [0.96, 0.98, 1.0, 1.0] } else { [0.10, 0.19, 0.36, 0.94] };
     let sys_fg = if active_menu_btn { [0.03, 0.07, 0.18, 1.0] } else { [0.95, 0.98, 1.0, 1.0] };
     push_rect(&mut verts, screen_w, screen_h, sys_x, sys_y, sys_w, sys_h, sys_bg);
-    draw_ps5_text(&mut verts, screen_w, screen_h, sys_x + 14.0, sys_y + 9.0, 1.55, "MENU", sys_fg);
+    draw_key_icon(&mut verts, screen_w, screen_h, sys_x + sys_w * 0.5, sys_y + sys_h * 0.5, sys_fg);
 
     let base_x = 64.0;
     let base_y = 104.0;
@@ -455,6 +460,70 @@ pub fn build_launcher_ui_vertices(
         draw_ps5_text(&mut verts, screen_w, screen_h, 88.0, screen_h - 68.0, 1.4, "SUPPORTS USB & BLUETOOTH: DUALSENSE, DUALSHOCK 4, XBOX, SWITCH PRO, 8BITDO & HID", [0.65, 0.80, 0.96, 1.0]);
     }
 
+    if keymap_open {
+        push_rect(&mut verts, screen_w, screen_h, 0.0, 0.0, screen_w, screen_h, [0.01, 0.03, 0.09, 0.95]);
+        push_rect(&mut verts, screen_w, screen_h, 54.0, 38.0, screen_w - 108.0, screen_h - 76.0, [0.04, 0.08, 0.18, 0.98]);
+        push_rect(&mut verts, screen_w, screen_h, 54.0, 38.0, screen_w - 108.0, 4.0, [0.25, 0.85, 1.0, 1.0]);
+
+        draw_ps5_text(&mut verts, screen_w, screen_h, 88.0, 62.0, 2.2, "KEYBOARD KEYMAP & LAYOUT CONFIGURATOR", [1.0, 1.0, 1.0, 1.0]);
+        let layout_str = if keymap_nordic {
+            "ACTIVE LAYOUT: NORDIC QWERTY (SE / NO / DK / FI - ISO)"
+        } else {
+            "ACTIVE LAYOUT: US STANDARD QWERTY (ANSI)"
+        };
+        draw_ps5_text(&mut verts, screen_w, screen_h, 88.0, 102.0, 1.5, layout_str, [0.35, 0.92, 0.68, 1.0]);
+
+        let row1: [&str; 11] = if keymap_nordic { ["Q","W","E","R","T","Y","U","I","O","P","AA"] } else { ["Q","W","E","R","T","Y","U","I","O","P","["] };
+        let row2: [&str; 11] = if keymap_nordic { ["A","S","D","F","G","H","J","K","L","OE","AE"] } else { ["A","S","D","F","G","H","J","K","L",";","'"] };
+        let row3: [&str; 9] = ["Z","X","C","V","B","N","M",",","."];
+
+        for (i, k) in row1.iter().enumerate() {
+            let kx = 88.0 + (i as f32) * 44.0;
+            let bound = keymap_binds.iter().any(|(_, b)| b == k);
+            push_rect(&mut verts, screen_w, screen_h, kx, 160.0, 38.0, 42.0, if bound { [0.16, 0.48, 0.88, 0.95] } else { [0.09, 0.16, 0.30, 0.90] });
+            draw_ps5_text(&mut verts, screen_w, screen_h, kx + 9.0, 174.0, 1.25, k, [0.95, 0.98, 1.0, 1.0]);
+        }
+        for (i, k) in row2.iter().enumerate() {
+            let kx = 98.0 + (i as f32) * 44.0;
+            let bound = keymap_binds.iter().any(|(_, b)| b == k);
+            push_rect(&mut verts, screen_w, screen_h, kx, 210.0, 38.0, 42.0, if bound { [0.16, 0.48, 0.88, 0.95] } else { [0.09, 0.16, 0.30, 0.90] });
+            draw_ps5_text(&mut verts, screen_w, screen_h, kx + 9.0, 224.0, 1.25, k, [0.95, 0.98, 1.0, 1.0]);
+        }
+        for (i, k) in row3.iter().enumerate() {
+            let kx = 114.0 + (i as f32) * 44.0;
+            let bound = keymap_binds.iter().any(|(_, b)| b == k);
+            push_rect(&mut verts, screen_w, screen_h, kx, 260.0, 38.0, 42.0, if bound { [0.16, 0.48, 0.88, 0.95] } else { [0.09, 0.16, 0.30, 0.90] });
+            draw_ps5_text(&mut verts, screen_w, screen_h, kx + 9.0, 274.0, 1.25, k, [0.95, 0.98, 1.0, 1.0]);
+        }
+        let sp_bound = keymap_binds.iter().any(|(_, b)| b == "SPACE");
+        push_rect(&mut verts, screen_w, screen_h, 160.0, 312.0, 260.0, 38.0, if sp_bound { [0.16, 0.48, 0.88, 0.95] } else { [0.09, 0.16, 0.30, 0.90] });
+        draw_ps5_text(&mut verts, screen_w, screen_h, 255.0, 324.0, 1.25, "SPACE", [0.95, 0.98, 1.0, 1.0]);
+        draw_ps5_text(&mut verts, screen_w, screen_h, 88.0, 384.0, 1.35, "BLUE KEYS = ASSIGNED TO PS5 BUTTONS", [0.55, 0.84, 1.0, 1.0]);
+        draw_ps5_text(&mut verts, screen_w, screen_h, 88.0, 412.0, 1.35, "SELECT A ROW ON RIGHT & PRESS ENTER TO REBIND", [0.75, 0.86, 0.98, 1.0]);
+
+        let mut rows: Vec<(String, String)> = Vec::new();
+        rows.push(("KEYBOARD LAYOUT".to_string(), if keymap_nordic { "NORDIC QWERTY".to_string() } else { "US ANSI QWERTY".to_string() }));
+        for (btn_lbl, key_lbl) in keymap_binds.iter() {
+            rows.push((btn_lbl.clone(), key_lbl.clone()));
+        }
+        rows.push(("RESET TO DEFAULTS".to_string(), "RESTORE".to_string()));
+        rows.push(("SAVE & RETURN TO HOME".to_string(), "DONE".to_string()));
+
+        for (i, (lbl, val)) in rows.iter().enumerate() {
+            let rx = 600.0;
+            let ry = 142.0 + (i as f32) * 44.0;
+            let rw = 590.0;
+            let is_sel = i == keymap_idx;
+            draw_ps5_focus_frame(&mut verts, screen_w, screen_h, rx, ry, rw, 36.0, is_sel);
+            push_rect(&mut verts, screen_w, screen_h, rx, ry, rw, 36.0, if is_sel { [0.95, 0.98, 1.0, 1.0] } else { [0.08, 0.15, 0.30, 0.90] });
+            let fg = if is_sel { [0.03, 0.07, 0.18, 1.0] } else { [0.95, 0.98, 1.0, 1.0] };
+            let disp_val = if is_sel && keymap_waiting && i >= 1 && i <= keymap_binds.len() { "PRESS KEY...".to_string() } else { val.clone() };
+            let vfg = if is_sel && keymap_waiting { [0.85, 0.20, 0.25, 1.0] } else if is_sel { [0.08, 0.38, 0.78, 1.0] } else { [0.40, 0.88, 1.0, 1.0] };
+            draw_ps5_text(&mut verts, screen_w, screen_h, rx + 18.0, ry + 11.0, 1.35, lbl, fg);
+            draw_ps5_text(&mut verts, screen_w, screen_h, rx + rw - 175.0, ry + 11.0, 1.35, &disp_val, vfg);
+        }
+    }
+
     verts
 }
 fn draw_hd_tile_artwork(
@@ -563,6 +632,14 @@ fn draw_hd_tile_artwork(
     };
     push_rect(verts, sw, sh, x, y + size - 30.0, size, 30.0, [0.02, 0.04, 0.10, 0.82]);
     draw_ps5_text(verts, sw, sh, x + 12.0, y + size - 21.0, 1.35, badge, [0.95, 0.98, 1.0, 1.0]);
+}
+
+fn draw_key_icon(verts: &mut Vec<f32>, sw: f32, sh: f32, cx: f32, cy: f32, col: [f32; 4]) {
+    push_rect(verts, sw, sh, cx - 18.0, cy - 8.0, 14.0, 16.0, col);
+    push_rect(verts, sw, sh, cx - 14.0, cy - 4.0, 6.0, 8.0, [0.06, 0.12, 0.24, 1.0]);
+    push_rect(verts, sw, sh, cx - 4.0, cy - 2.0, 22.0, 4.0, col);
+    push_rect(verts, sw, sh, cx + 8.0, cy + 2.0, 4.0, 6.0, col);
+    push_rect(verts, sw, sh, cx + 14.0, cy + 2.0, 4.0, 8.0, col);
 }
 
 fn draw_ps5_focus_frame(
