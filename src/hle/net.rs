@@ -259,17 +259,67 @@ pub fn register_by_name(handlers: &mut HashMap<&'static str, usize>) {
 }
 
 use std::sync::atomic::AtomicUsize;
-static LOCAL_PROFILE_IDX: AtomicUsize = AtomicUsize::new(0);
 
-pub fn current_profile_label() -> &'static str {
-    match LOCAL_PROFILE_IDX.load(Ordering::Relaxed) % 3 {
-        0 => "PLAYER 1 (LOCAL LAN)",
-        1 => "HOMEBREW DEV (OFFLINE)",
-        _ => "GUEST USER (LOCAL LAN)",
+static LOCAL_PROFILE_IDX: AtomicUsize = AtomicUsize::new(0);
+static PROFILE_NAMES: Mutex<Option<[String; 3]>> = Mutex::new(None);
+
+fn load_profiles_locked(guard: &mut Option<[String; 3]>) -> &mut [String; 3] {
+    if guard.is_none() {
+        let mut defaults = [
+            "PLAYER 1".to_string(),
+            "PLAYER 2".to_string(),
+            "GUEST".to_string(),
+        ];
+        if let Ok(text) = std::fs::read_to_string("./save_data/profiles.txt") {
+            for (i, line) in text.lines().take(3).enumerate() {
+                let clean = line.trim();
+                if !clean.is_empty() {
+                    defaults[i] = clean.to_ascii_uppercase();
+                }
+            }
+        }
+        *guard = Some(defaults);
     }
+    guard.as_mut().unwrap()
+}
+
+pub fn current_profile_name() -> String {
+    let slot = LOCAL_PROFILE_IDX.load(Ordering::Relaxed) % 3;
+    if let Ok(mut guard) = PROFILE_NAMES.lock() {
+        return load_profiles_locked(&mut guard)[slot].clone();
+    }
+    "PLAYER 1".to_string()
+}
+
+pub fn set_current_profile_name(new_name: &str) {
+    let slot = LOCAL_PROFILE_IDX.load(Ordering::Relaxed) % 3;
+    let clean: String = new_name
+        .trim()
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == ' ' || *c == '-' || *c == '_')
+        .take(16)
+        .collect::<String>()
+        .to_ascii_uppercase();
+    if clean.is_empty() {
+        return;
+    }
+    if let Ok(mut guard) = PROFILE_NAMES.lock() {
+        let profiles = load_profiles_locked(&mut guard);
+        profiles[slot] = clean;
+        let _ = std::fs::create_dir_all("./save_data");
+        let _ = std::fs::write("./save_data/profiles.txt", profiles.join("
+"));
+        println!("[Profile] Saved slot {} name -> {}", slot + 1, profiles[slot]);
+    }
+}
+
+pub fn current_profile_label() -> String {
+    let slot = (LOCAL_PROFILE_IDX.load(Ordering::Relaxed) % 3) + 1;
+    let mode = if slot == 2 { "OFFLINE" } else { "LOCAL LAN" };
+    format!("P{}: {} ({})", slot, current_profile_name(), mode)
 }
 
 pub fn cycle_local_profile() {
     LOCAL_PROFILE_IDX.fetch_add(1, Ordering::SeqCst);
-    println!("[Profile/Net] Switched active local profile -> {}", current_profile_label());
+    println!("[Profile/Net] Active user -> {}", current_profile_label());
 }

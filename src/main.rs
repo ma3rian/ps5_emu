@@ -195,7 +195,7 @@ fn build_launcher_entries(search_dir: Option<&Path>) -> (Vec<(String, String)>, 
 
     items.push((
         format!("LOCAL PROFILE: {}", hle::net::current_profile_label()),
-        "[PROFILE] SWITCH USER / LAN".to_string(),
+        "[ENTER] SWITCH  [E] RENAME".to_string(),
     ));
     paths.push("--profile".to_string());
 
@@ -217,9 +217,60 @@ fn run_graphical_title_picker(
     let mut selected: usize = if paths.len() > 1 { 1 } else { 0 };
     let mut is_fullscreen = false;
     let mut frames_shown: u32 = 0;
+    let mut editing_profile: Option<String> = None;
 
     loop {
         for event in event_pump.poll_iter() {
+            if let Some(ref mut buf) = editing_profile {
+                match event {
+                    Event::Quit { .. } => unsafe { libc::_exit(0); },
+                    Event::KeyDown { keycode: Some(Keycode::Escape), .. } => {
+                        editing_profile = None;
+                        items[selected].0 = format!("LOCAL PROFILE: {}", hle::net::current_profile_label());
+                        items[selected].1 = "[ENTER] SWITCH  [E] RENAME".to_string();
+                    }
+                    Event::KeyDown { keycode: Some(Keycode::Return), repeat: false, .. } => {
+                        let final_name = buf.clone();
+                        editing_profile = None;
+                        hle::net::set_current_profile_name(&final_name);
+                        items[selected].0 = format!("LOCAL PROFILE: {}", hle::net::current_profile_label());
+                        items[selected].1 = "[ENTER] SWITCH  [E] RENAME".to_string();
+                        gpu::hud::notify_save_activity(&format!("SAVED: {}", hle::net::current_profile_name()));
+                    }
+                    Event::KeyDown { keycode: Some(Keycode::Backspace), .. } => {
+                        buf.pop();
+                        items[selected].0 = format!("TYPE NAME: {}_", buf);
+                    }
+                    Event::KeyDown { keycode: Some(kc), .. } => {
+                        let ch = match kc {
+                            Keycode::Space => Some(' '),
+                            Keycode::Minus => Some('-'),
+                            Keycode::A => Some('A'), Keycode::B => Some('B'), Keycode::C => Some('C'),
+                            Keycode::D => Some('D'), Keycode::E => Some('E'), Keycode::F => Some('F'),
+                            Keycode::G => Some('G'), Keycode::H => Some('H'), Keycode::I => Some('I'),
+                            Keycode::J => Some('J'), Keycode::K => Some('K'), Keycode::L => Some('L'),
+                            Keycode::M => Some('M'), Keycode::N => Some('N'), Keycode::O => Some('O'),
+                            Keycode::P => Some('P'), Keycode::Q => Some('Q'), Keycode::R => Some('R'),
+                            Keycode::S => Some('S'), Keycode::T => Some('T'), Keycode::U => Some('U'),
+                            Keycode::V => Some('V'), Keycode::W => Some('W'), Keycode::X => Some('X'),
+                            Keycode::Y => Some('Y'), Keycode::Z => Some('Z'),
+                            Keycode::_0 => Some('0'), Keycode::_1 => Some('1'), Keycode::_2 => Some('2'),
+                            Keycode::_3 => Some('3'), Keycode::_4 => Some('4'), Keycode::_5 => Some('5'),
+                            Keycode::_6 => Some('6'), Keycode::_7 => Some('7'), Keycode::_8 => Some('8'),
+                            Keycode::_9 => Some('9'),
+                            _ => None,
+                        };
+                        if let Some(c) = ch {
+                            if buf.len() < 16 {
+                                buf.push(c);
+                                items[selected].0 = format!("TYPE NAME: {}_", buf);
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+                continue;
+            }
             match event {
                 Event::Quit { .. } => unsafe { libc::_exit(0); },
                 Event::KeyDown {
@@ -235,6 +286,16 @@ fn run_graphical_title_picker(
                     button: Button::East,
                     ..
                 } => return None,
+                Event::KeyDown {
+                    keycode: Some(Keycode::E),
+                    repeat: false,
+                    ..
+                } if paths.get(selected).map(|s| s == "--profile").unwrap_or(false) => {
+                    let cur = hle::net::current_profile_name();
+                    items[selected].0 = format!("TYPE NAME: {}_", cur);
+                    items[selected].1 = "[ENTER] SAVE   [ESC] CANCEL".to_string();
+                    editing_profile = Some(cur);
+                }
                 Event::KeyDown {
                     keycode: Some(Keycode::Up | Keycode::Left | Keycode::W | Keycode::A),
                     ..
@@ -278,13 +339,13 @@ fn run_graphical_title_picker(
                     if paths[selected] == "--profile" {
                         hle::net::cycle_local_profile();
                         items[selected].0 = format!("LOCAL PROFILE: {}", hle::net::current_profile_label());
-                        gpu::hud::notify_save_activity(hle::net::current_profile_label());
+                        gpu::hud::notify_save_activity(&hle::net::current_profile_label());
                         continue;
                     }
                     if paths[selected] == "--profile" {
                         hle::net::cycle_local_profile();
                         items[selected].0 = format!("LOCAL PROFILE: {}", hle::net::current_profile_label());
-                        gpu::hud::notify_save_activity(hle::net::current_profile_label());
+                        gpu::hud::notify_save_activity(&hle::net::current_profile_label());
                         continue;
                     }
                     if paths[selected] == "--clear-saves" {
@@ -307,7 +368,7 @@ fn run_graphical_title_picker(
                     if paths[selected] == "--profile" {
                         hle::net::cycle_local_profile();
                         items[selected].0 = format!("LOCAL PROFILE: {}", hle::net::current_profile_label());
-                        gpu::hud::notify_save_activity(hle::net::current_profile_label());
+                        gpu::hud::notify_save_activity(&hle::net::current_profile_label());
                         continue;
                     }
                     if paths[selected] == "--clear-saves" {
