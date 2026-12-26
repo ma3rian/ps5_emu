@@ -36,32 +36,89 @@ fn load_recent_titles() -> Vec<String> {
         .collect()
 }
 
-fn record_recent_title(chosen: &str) {
-    if chosen == "--demo" {
-        return;
-    }
-    let mut recents = load_recent_titles();
-    recents.retain(|x| x != chosen);
-    recents.insert(0, chosen.to_string());
-    recents.truncate(5);
-    let _ = fs::create_dir_all("./save_data");
-    let _ = fs::write(RECENT_LIST_PATH, recents.join("\n"));
+fn canonical_key(p: &str) -> String {
+    std::fs::canonicalize(p)
+        .unwrap_or_else(|_| PathBuf::from(p))
+        .to_string_lossy()
+        .into_owned()
 }
 
-fn count_savedata_files() -> (usize, u64) {
-    let mut count = 0usize;
-    let mut bytes = 0u64;
-    if let Ok(entries) = fs::read_dir("./save_data") {
-        for entry in entries.flatten() {
-            if let Ok(meta) = entry.metadata() {
-                if meta.is_file() && entry.file_name() != "recent_titles.txt" {
-                    count += 1;
-                    bytes += meta.len();
-                }
+fn record_recent_title(path: &str) {
+    if path.starts_with("--") {
+        return;
+    }
+    let key = canonical_key(path);
+    let _ = fs::create_dir_all("./save_data");
+    let _ = fs::write("./save_data/recent_titles.txt", format!("{}
+", key));
+}
+
+fn build_launcher_entries(search_dir: Option<&Path>) -> (Vec<(String, String)>, Vec<String>) {
+    let _ = fs::create_dir_all("./games");
+    let mut items: Vec<(String, String)> = Vec::new();
+    let mut paths: Vec<String> = Vec::new();
+    let mut seen_keys: Vec<String> = Vec::new();
+
+    if let Ok(text) = fs::read_to_string("./save_data/recent_titles.txt") {
+        if let Some(first_line) = text.lines().map(str::trim).find(|l| !l.is_empty() && !l.starts_with("--")) {
+            let p = Path::new(first_line);
+            if p.exists() {
+                let key = canonical_key(first_line);
+                let name = p.file_stem().and_then(|s| s.to_str()).unwrap_or("RECENT GAME").to_ascii_uppercase();
+                let ext = p.extension().and_then(|e| e.to_str()).unwrap_or("ELF").to_ascii_uppercase();
+                let kb = fs::metadata(p).map(|m| m.len() / 1024).unwrap_or(0);
+                items.push((name, format!("[RECENT] [{}] {} KB", ext, kb)));
+                paths.push(first_line.to_string());
+                seen_keys.push(key);
             }
         }
     }
-    (count, bytes)
+
+    let candidates = if let Some(dir) = search_dir {
+        loader::scan_ps5_binaries(&[dir])
+    } else {
+        loader::scan_ps5_binaries(&[Path::new("./games")])
+    };
+
+    for path in &candidates {
+        let path_str = path.to_string_lossy().into_owned();
+        let key = canonical_key(&path_str);
+        if seen_keys.contains(&key) {
+            continue;
+        }
+        seen_keys.push(key);
+        let name = path.file_stem().and_then(|s| s.to_str()).unwrap_or("PS5 TITLE").to_ascii_uppercase();
+        let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("BIN").to_ascii_uppercase();
+        let kb = fs::metadata(path).map(|m| m.len() / 1024).unwrap_or(0);
+        items.push((name, format!("[{}] {} KB", ext, kb)));
+        paths.push(path_str);
+    }
+
+    let mut save_count = 0usize;
+    let mut save_bytes = 0u64;
+    if let Ok(entries) = fs::read_dir("./save_data") {
+        for entry in entries.flatten() {
+            let p = entry.path();
+            if p.is_file() && p.file_name().and_then(|n| n.to_str()) != Some("recent_titles.txt") && p.file_name().and_then(|n| n.to_str()) != Some("profiles.txt") {
+                save_count += 1;
+                save_bytes += fs::metadata(&p).map(|m| m.len()).unwrap_or(0);
+            }
+        }
+    }
+
+    items.push((
+        format!("LOCAL PROFILE: {}", hle::net::current_profile_label()),
+        "[ENTER] SWITCH  [E] RENAME".to_string(),
+    ));
+    paths.push("--profile".to_string());
+
+    items.push((
+        format!("SAVEDATA ({} FILES, {} KB)", save_count, save_bytes.div_ceil(1024)),
+        "[ENTER / DEL] CLEAR".to_string(),
+    ));
+    paths.push("--clear-saves".to_string());
+
+    (items, paths)
 }
 
 fn clear_savedata_files() {
@@ -139,88 +196,13 @@ fn run_guest_video_demo() {
         }
     }
 }
-fn build_launcher_entries(search_dir: Option<&Path>) -> (Vec<(String, String)>, Vec<String>) {
-    let _ = fs::create_dir_all("./games");
-    let candidates = if let Some(dir) = search_dir {
-        loader::scan_ps5_binaries(&[dir])
-    } else {
-        loader::scan_ps5_binaries(&[Path::new("."), Path::new("./games")])
-    };
-
-    let recents = load_recent_titles();
-    let (save_count, save_bytes) = count_savedata_files();
-
-    let mut items: Vec<(String, String)> = Vec::new();
-    let mut paths: Vec<String> = Vec::new();
-
-    for recent_path in &recents {
-        let p = PathBuf::from(recent_path);
-        if p.exists() {
-            let name = p
-                .file_name()
-                .and_then(|n| n.to_str())
-                .unwrap_or("unknown")
-                .to_string();
-            let kb = fs::metadata(&p).map(|m| m.len() / 1024).unwrap_or(0);
-            items.push((name, format!("[RECENT] {} KB", kb)));
-            paths.push(recent_path.clone());
-        }
-    }
-
-    items.push((
-        "BUILT-IN SOFTWARE FRAMEBUFFER DEMO".to_string(),
-        "[DEMO] 1280X720".to_string(),
-    ));
-    paths.push("--demo".to_string());
-
-    for path in &candidates {
-        let path_str = path.to_string_lossy().into_owned();
-        if paths.iter().any(|existing| existing == &path_str) {
-            continue;
-        }
-        let name = path
-            .file_name()
-            .and_then(|n| n.to_str())
-            .unwrap_or("unknown")
-            .to_string();
-        let ext = path
-            .extension()
-            .and_then(|e| e.to_str())
-            .unwrap_or("BIN")
-            .to_ascii_uppercase();
-        let kb = fs::metadata(path).map(|m| m.len() / 1024).unwrap_or(0);
-        items.push((name, format!("[{}] {} KB", ext, kb)));
-        paths.push(path_str);
-    }
-
-    items.push((
-        format!("LOCAL PROFILE: {}", hle::net::current_profile_label()),
-        "[ENTER] SWITCH USER".to_string(),
-    ));
-    paths.push("--profile".to_string());
-
-    items.push((
-        format!("RENAME PROFILE ({})", hle::net::current_profile_name()),
-        "[ENTER / E] TYPE NEW NAME".to_string(),
-    ));
-    paths.push("--rename-profile".to_string());
-
-    items.push((
-        format!("SAVEDATA MANAGER ({} FILES, {} KB) - SELECT TO CLEAR", save_count, save_bytes / 1024),
-        "[DEL / SQUARE]".to_string(),
-    ));
-    paths.push("--clear-saves".to_string());
-
-    (items, paths)
-}
-
 fn run_graphical_title_picker(
     event_pump: &mut sdl3::EventPump,
     window: &mut sdl3::video::Window,
     search_dir: Option<&Path>,
 ) -> Option<String> {
     let (mut items, mut paths) = build_launcher_entries(search_dir);
-    let mut selected: usize = if paths.len() > 1 { 1 } else { 0 };
+    let mut selected: usize = 0;
     let mut is_fullscreen = false;
     let mut frames_shown: u32 = 0;
     let mut editing_profile: Option<String> = None;
@@ -345,7 +327,7 @@ fn run_graphical_title_picker(
                     ..
                 } => {
                     selected = if selected == 0 { paths.len() - 1 } else { selected - 1 };
-                    let max_s = ((paths.len().saturating_sub(4)) as f32 * 184.0).max(0.0); scroll_pos = ((selected.saturating_sub(1)) as f32 * 184.0).clamp(0.0, max_s);
+                    let max_s = ((paths.len().saturating_sub(5)) as f32 * 184.0).max(0.0); scroll_pos = ((selected.saturating_sub(1)) as f32 * 184.0).clamp(0.0, max_s);
                 }
                 Event::KeyDown {
                     keycode: Some(Keycode::Right | Keycode::D),
@@ -356,7 +338,7 @@ fn run_graphical_title_picker(
                     ..
                 } => {
                     selected = (selected + 1) % paths.len();
-                    let max_s = ((paths.len().saturating_sub(4)) as f32 * 184.0).max(0.0); scroll_pos = ((selected.saturating_sub(1)) as f32 * 184.0).clamp(0.0, max_s);
+                    let max_s = ((paths.len().saturating_sub(5)) as f32 * 184.0).max(0.0); scroll_pos = ((selected.saturating_sub(1)) as f32 * 184.0).clamp(0.0, max_s);
                 }
                 Event::KeyDown {
                     keycode: Some(Keycode::Delete | Keycode::Backspace),
@@ -528,13 +510,25 @@ fn run_graphical_title_picker(
                         focus_dots = false;
                     } else if my >= btn_y && my <= btn_y + 46.0 && mx >= 68.0 + btn_w + 18.0 && mx <= 68.0 + btn_w + 72.0 {
                         focus_dots = true;
+                    } else if mx >= 960.0 && mx <= 1236.0 && my >= 104.0 && my <= 204.0 {
+                        edge_vel = 0.0;
+                        if let Some(p_idx) = paths.iter().position(|p| p == "--profile") {
+                            selected = p_idx;
+                            focus_dots = false;
+                        }
+                    } else if mx >= 960.0 && mx <= 1236.0 && my >= 220.0 && my <= 320.0 {
+                        edge_vel = 0.0;
+                        if let Some(s_idx) = paths.iter().position(|p| p == "--clear-saves") {
+                            selected = s_idx;
+                            focus_dots = false;
+                        }
                     } else if my >= 104.0 && my <= 320.0 && mx < 64.0 {
                         edge_vel = -14.0 * ((64.0 - mx) / 64.0).clamp(0.25, 1.0);
-                    } else if my >= 104.0 && my <= 320.0 && mx > sw - 64.0 {
+                    } else if my >= 104.0 && my <= 320.0 && mx > 880.0 && mx < 945.0 {
                         edge_vel = 14.0 * ((mx - (sw - 64.0)) / 64.0).clamp(0.25, 1.0);
                     } else {
                         edge_vel = 0.0;
-                        if my >= 104.0 && my <= 320.0 && mx >= 64.0 && mx <= sw - 64.0 {
+                        if my >= 104.0 && my <= 320.0 && mx >= 64.0 && mx <= 880.0 {
                             let world_x = mx - 64.0 + scroll_pos;
                             let target_idx = (world_x / 184.0).floor() as usize;
                             if target_idx < paths.len() && target_idx != selected {
@@ -596,9 +590,25 @@ fn run_graphical_title_picker(
                     } else if y >= 160.0 && y <= 245.0 && x <= 56.0 && scroll_pos > 1.0 {
                         scroll_pos = (scroll_pos - 184.0).max(0.0);
                     } else if y >= 160.0 && y <= 245.0 && x >= 1224.0 {
-                        let max_s = ((paths.len().saturating_sub(4)) as f32 * 184.0).max(0.0);
+                        let max_s = ((paths.len().saturating_sub(5)) as f32 * 184.0).max(0.0);
                         scroll_pos = (scroll_pos + 184.0).min(max_s);
-                    } else if y >= 100.0 && y <= 330.0 && x >= 64.0 {
+                    } else if x >= 960.0 && x <= 1236.0 && y >= 104.0 && y <= 204.0 {
+                        if let Some(p_idx) = paths.iter().position(|p| p == "--profile") {
+                            selected = p_idx;
+                            hle::net::cycle_local_profile();
+                            items[p_idx].0 = format!("LOCAL PROFILE: {}", hle::net::current_profile_label());
+                            gpu::hud::notify_save_activity(&hle::net::current_profile_label());
+                        }
+                    } else if x >= 960.0 && x <= 1236.0 && y >= 220.0 && y <= 320.0 {
+                        if let Some(s_idx) = paths.iter().position(|p| p == "--clear-saves") {
+                            selected = s_idx;
+                            clear_savedata_files();
+                            let rebuilt = build_launcher_entries(search_dir);
+                            items = rebuilt.0;
+                            paths = rebuilt.1;
+                            selected = selected.min(paths.len().saturating_sub(1));
+                        }
+                    } else if y >= 100.0 && y <= 330.0 && x >= 64.0 && x <= 930.0 {
                         let mut cur_x = 64.0f32 - scroll_pos;
                         for idx in 0..paths.len() {
                             let size = if idx == selected { 216.0 } else { 152.0 };
@@ -640,7 +650,7 @@ fn run_graphical_title_picker(
         }
 
         if edge_vel.abs() > 0.01 {
-            let max_s = ((paths.len().saturating_sub(4)) as f32 * 184.0).max(0.0);
+            let max_s = ((paths.len().saturating_sub(5)) as f32 * 184.0).max(0.0);
             scroll_pos = (scroll_pos + edge_vel).clamp(0.0, max_s);
         }
         hle::video_out::render_launcher_frame(&items, selected, scroll_pos, focus_dots);

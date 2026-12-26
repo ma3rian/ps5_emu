@@ -180,13 +180,15 @@ pub fn build_launcher_ui_vertices(
     let norm_size = 152.0;
     let gap = 22.0;
     let stride = 184.0f32;
+
+    let game_count = items.iter().filter(|(t, _)| !t.starts_with("LOCAL PROFILE") && !t.starts_with("TYPE NAME") && !t.starts_with("SAVEDATA")).count();
     let mut cur_x = base_x - scroll_pos;
-    for (idx, (title, meta)) in items.iter().enumerate() {
+    for (idx, (title, meta)) in items.iter().take(game_count).enumerate() {
         let is_sel = idx == selected_idx;
         let size = if is_sel { sel_size } else { norm_size };
         let ty = if is_sel { base_y } else { base_y + 18.0 };
 
-        if cur_x + size >= 0.0 && cur_x <= screen_w {
+        if cur_x + size >= 0.0 && cur_x <= 920.0 {
             if is_sel {
                 push_rect(&mut verts, screen_w, screen_h, cur_x - 8.0, ty - 8.0, size + 16.0, size + 16.0, [0.22, 0.68, 1.0, 0.45]);
                 push_rect(&mut verts, screen_w, screen_h, cur_x - 4.0, ty - 4.0, size + 8.0, size + 8.0, [0.96, 0.98, 1.0, 1.0]);
@@ -194,18 +196,46 @@ pub fn build_launcher_ui_vertices(
                 push_rect(&mut verts, screen_w, screen_h, cur_x - 2.0, ty - 2.0, size + 4.0, size + 4.0, [0.22, 0.34, 0.54, 0.70]);
             }
             draw_hd_tile_artwork(&mut verts, screen_w, screen_h, cur_x, ty, size, title, meta, is_sel);
+            if meta.contains("RECENT") {
+                push_rect(&mut verts, screen_w, screen_h, cur_x + 8.0, ty + 8.0, 86.0, 22.0, [0.15, 0.65, 1.0, 0.95]);
+                draw_ps5_text(&mut verts, screen_w, screen_h, cur_x + 15.0, ty + 13.0, 1.2, "RECENT", [1.0, 1.0, 1.0, 1.0]);
+            }
         }
         cur_x += size + gap;
     }
 
-    let max_scroll = ((items.len().saturating_sub(4)) as f32 * stride).max(0.0);
+    let max_scroll = ((game_count.saturating_sub(3)) as f32 * stride).max(0.0);
     if scroll_pos > 1.0 {
         push_rect(&mut verts, screen_w, screen_h, 12.0, 168.0, 38.0, 68.0, [0.06, 0.14, 0.28, 0.92]);
         draw_ps5_text(&mut verts, screen_w, screen_h, 22.0, 192.0, 2.2, "<", [0.45, 0.88, 1.0, 1.0]);
     }
     if scroll_pos < max_scroll - 1.0 {
-        push_rect(&mut verts, screen_w, screen_h, screen_w - 50.0, 168.0, 38.0, 68.0, [0.06, 0.14, 0.28, 0.92]);
-        draw_ps5_text(&mut verts, screen_w, screen_h, screen_w - 38.0, 192.0, 2.2, ">", [0.45, 0.88, 1.0, 1.0]);
+        push_rect(&mut verts, screen_w, screen_h, 900.0, 168.0, 38.0, 68.0, [0.06, 0.14, 0.28, 0.92]);
+        draw_ps5_text(&mut verts, screen_w, screen_h, 912.0, 192.0, 2.2, ">", [0.45, 0.88, 1.0, 1.0]);
+    }
+
+    // Right-Side Stacked System Cards: Profile (Top) & Saves (Bottom)
+    push_rect(&mut verts, screen_w, screen_h, 946.0, 100.0, 2.0, 224.0, [0.20, 0.36, 0.62, 0.65]);
+    for (idx, (title, meta)) in items.iter().enumerate().skip(game_count) {
+        let is_prof = title.starts_with("LOCAL PROFILE") || title.starts_with("TYPE NAME");
+        let card_y = if is_prof { 104.0 } else { 220.0 };
+        let card_x = 960.0;
+        let card_w = 276.0;
+        let card_h = 100.0;
+        let is_sel = idx == selected_idx;
+
+        if is_sel {
+            push_rect(&mut verts, screen_w, screen_h, card_x - 5.0, card_y - 5.0, card_w + 10.0, card_h + 10.0, [0.25, 0.72, 1.0, 0.55]);
+            push_rect(&mut verts, screen_w, screen_h, card_x - 2.0, card_y - 2.0, card_w + 4.0, card_h + 4.0, [0.96, 0.98, 1.0, 1.0]);
+        }
+        push_rect(&mut verts, screen_w, screen_h, card_x, card_y, card_w, card_h, [0.05, 0.10, 0.22, 0.92]);
+        push_rect(&mut verts, screen_w, screen_h, card_x, card_y, 6.0, card_h, if is_prof { [0.25, 0.85, 1.0, 1.0] } else { [0.25, 0.95, 0.62, 1.0] });
+
+        let header = if is_prof { "USER PROFILE" } else { "SAVE DATA" };
+        let sub = if is_prof { crate::hle::net::current_profile_name() } else { meta.clone() };
+        draw_ps5_text(&mut verts, screen_w, screen_h, card_x + 18.0, card_y + 16.0, 1.4, header, [0.55, 0.82, 1.0, 1.0]);
+        draw_ps5_text(&mut verts, screen_w, screen_h, card_x + 18.0, card_y + 44.0, 1.85, &sub, [1.0, 1.0, 1.0, 1.0]);
+        draw_ps5_text(&mut verts, screen_w, screen_h, card_x + 18.0, card_y + 74.0, 1.15, if is_prof { "[E] RENAME  [ENTER] SWITCH" } else { "[DEL / ENTER] CLEAR" }, [0.65, 0.76, 0.90, 1.0]);
     }
 
     if let Some((sel_title, sel_meta)) = items.get(selected_idx) {
