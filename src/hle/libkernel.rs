@@ -314,7 +314,6 @@ extern "C" fn sce_kernel_wait_sema(sema: i32, need_count: i32, timeout_us: *mut 
         std::thread::sleep(Duration::from_micros(250));
     }
 }
-
 #[repr(C)]
 struct GuestThreadBootstrap {
     start_routine: extern "C" fn(*mut libc::c_void) -> *mut libc::c_void,
@@ -391,6 +390,78 @@ extern "C" fn sce_pthread_mutex_unlock(mutex: *mut libc::pthread_mutex_t) -> i32
     unsafe { libc::pthread_mutex_unlock(mutex) }
 }
 
+extern "C" fn sce_pthread_cond_init(cond: *mut libc::pthread_cond_t, _attr: *const libc::c_void) -> i32 {
+    let _guard = HostFsGuard::enter();
+    unsafe { libc::pthread_cond_init(cond, ptr::null()) }
+}
+
+extern "C" fn sce_pthread_cond_destroy(cond: *mut libc::pthread_cond_t) -> i32 {
+    let _guard = HostFsGuard::enter();
+    unsafe { libc::pthread_cond_destroy(cond) }
+}
+
+extern "C" fn sce_pthread_cond_wait(cond: *mut libc::pthread_cond_t, mutex: *mut libc::pthread_mutex_t) -> i32 {
+    let _guard = HostFsGuard::enter();
+    unsafe { libc::pthread_cond_wait(cond, mutex) }
+}
+
+extern "C" fn sce_pthread_cond_signal(cond: *mut libc::pthread_cond_t) -> i32 {
+    let _guard = HostFsGuard::enter();
+    unsafe { libc::pthread_cond_signal(cond) }
+}
+
+extern "C" fn sce_pthread_cond_broadcast(cond: *mut libc::pthread_cond_t) -> i32 {
+    let _guard = HostFsGuard::enter();
+    unsafe { libc::pthread_cond_broadcast(cond) }
+}
+extern "C" fn sce_pthread_rwlock_init(rwlock: *mut libc::pthread_rwlock_t, _attr: *const libc::c_void) -> i32 {
+    let _guard = HostFsGuard::enter();
+    unsafe { libc::pthread_rwlock_init(rwlock, ptr::null()) }
+}
+
+extern "C" fn sce_pthread_rwlock_destroy(rwlock: *mut libc::pthread_rwlock_t) -> i32 {
+    let _guard = HostFsGuard::enter();
+    unsafe { libc::pthread_rwlock_destroy(rwlock) }
+}
+
+extern "C" fn sce_pthread_rwlock_rdlock(rwlock: *mut libc::pthread_rwlock_t) -> i32 {
+    let _guard = HostFsGuard::enter();
+    unsafe { libc::pthread_rwlock_rdlock(rwlock) }
+}
+
+extern "C" fn sce_pthread_rwlock_wrlock(rwlock: *mut libc::pthread_rwlock_t) -> i32 {
+    let _guard = HostFsGuard::enter();
+    unsafe { libc::pthread_rwlock_wrlock(rwlock) }
+}
+
+extern "C" fn sce_pthread_rwlock_unlock(rwlock: *mut libc::pthread_rwlock_t) -> i32 {
+    let _guard = HostFsGuard::enter();
+    unsafe { libc::pthread_rwlock_unlock(rwlock) }
+}
+
+extern "C" fn sce_pthread_key_create(
+    key: *mut libc::pthread_key_t,
+    destructor: Option<unsafe extern "C" fn(*mut libc::c_void)>,
+) -> i32 {
+    let _guard = HostFsGuard::enter();
+    unsafe { libc::pthread_key_create(key, destructor) }
+}
+
+extern "C" fn sce_pthread_key_delete(key: libc::pthread_key_t) -> i32 {
+    let _guard = HostFsGuard::enter();
+    unsafe { libc::pthread_key_delete(key) }
+}
+
+extern "C" fn sce_pthread_getspecific(key: libc::pthread_key_t) -> *mut libc::c_void {
+    let _guard = HostFsGuard::enter();
+    unsafe { libc::pthread_getspecific(key) }
+}
+
+extern "C" fn sce_pthread_setspecific(key: libc::pthread_key_t, value: *const libc::c_void) -> i32 {
+    let _guard = HostFsGuard::enter();
+    unsafe { libc::pthread_setspecific(key, value) }
+}
+
 pub fn register_by_name(handlers: &mut HashMap<&'static str, usize>) {
     handlers.insert("sceKernelAllocateDirectMemory", sce_kernel_allocate_direct_memory as *const () as usize);
     handlers.insert("sceKernelMapDirectMemory", sce_kernel_map_direct_memory as *const () as usize);
@@ -406,9 +477,24 @@ pub fn register_by_name(handlers: &mut HashMap<&'static str, usize>) {
     handlers.insert("sceKernelCreateSema", sce_kernel_create_sema as *const () as usize);
     handlers.insert("sceKernelSignalSema", sce_kernel_signal_sema as *const () as usize);
     handlers.insert("sceKernelWaitSema", sce_kernel_wait_sema as *const () as usize);
+
     handlers.insert("scePthreadCreate", sce_pthread_create as *const () as usize);
     handlers.insert("scePthreadJoin", sce_pthread_join as *const () as usize);
     handlers.insert("scePthreadMutexInit", sce_pthread_mutex_init as *const () as usize);
     handlers.insert("scePthreadMutexLock", sce_pthread_mutex_lock as *const () as usize);
     handlers.insert("scePthreadMutexUnlock", sce_pthread_mutex_unlock as *const () as usize);
+    handlers.insert("scePthreadCondInit", sce_pthread_cond_init as *const () as usize);
+    handlers.insert("scePthreadCondDestroy", sce_pthread_cond_destroy as *const () as usize);
+    handlers.insert("scePthreadCondWait", sce_pthread_cond_wait as *const () as usize);
+    handlers.insert("scePthreadCondSignal", sce_pthread_cond_signal as *const () as usize);
+    handlers.insert("scePthreadCondBroadcast", sce_pthread_cond_broadcast as *const () as usize);
+    handlers.insert("scePthreadRwlockInit", sce_pthread_rwlock_init as *const () as usize);
+    handlers.insert("scePthreadRwlockDestroy", sce_pthread_rwlock_destroy as *const () as usize);
+    handlers.insert("scePthreadRwlockRdlock", sce_pthread_rwlock_rdlock as *const () as usize);
+    handlers.insert("scePthreadRwlockWrlock", sce_pthread_rwlock_wrlock as *const () as usize);
+    handlers.insert("scePthreadRwlockUnlock", sce_pthread_rwlock_unlock as *const () as usize);
+    handlers.insert("scePthreadKeyCreate", sce_pthread_key_create as *const () as usize);
+    handlers.insert("scePthreadKeyDelete", sce_pthread_key_delete as *const () as usize);
+    handlers.insert("scePthreadGetspecific", sce_pthread_getspecific as *const () as usize);
+    handlers.insert("scePthreadSetspecific", sce_pthread_setspecific as *const () as usize);
 }

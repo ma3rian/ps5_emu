@@ -1,7 +1,7 @@
 use crate::syscall::HostFsGuard;
 use std::collections::HashMap;
 use std::ptr;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering};
 
 const GUEST_HEAP_BASE: usize = 0x0000_0030_0000_0000;
 const GUEST_HEAP_SIZE: usize = 0x2000_0000;
@@ -104,6 +104,84 @@ extern "C" fn sce_posix_memalign(memptr: *mut *mut libc::c_void, alignment: usiz
 
 extern "C" fn sce_free(_ptr: *mut libc::c_void) {}
 
+extern "C" fn cxx_operator_new_aligned(size: usize, align: usize) -> *mut libc::c_void {
+    let _guard = HostFsGuard::enter();
+    alloc_aligned(size, align)
+}
+
+extern "C" fn cxx_operator_delete_sized(_ptr: *mut libc::c_void, _size: usize) {}
+
+extern "C" fn cxx_pure_virtual() -> ! {
+    let _guard = HostFsGuard::enter();
+    eprintln!("[C++ ABI] Pure virtual function called (__cxa_pure_virtual)!");
+    unsafe { libc::_exit(1) }
+}
+
+extern "C" fn cxx_atexit(_func: usize, _arg: usize, _dso_handle: usize) -> i32 {
+    0
+}
+
+extern "C" fn cxx_guard_acquire(guard_obj: *mut u8) -> i32 {
+    if guard_obj.is_null() {
+        return 0;
+    }
+    let flag = unsafe { &*(guard_obj as *const AtomicU8) };
+    if flag.compare_exchange(0, 1, Ordering::SeqCst, Ordering::SeqCst).is_ok() {
+        1
+    } else {
+        0
+    }
+}
+
+extern "C" fn cxx_guard_release(guard_obj: *mut u8) {
+    if !guard_obj.is_null() {
+        let flag = unsafe { &*(guard_obj as *const AtomicU8) };
+        flag.store(2, Ordering::SeqCst);
+    }
+}
+
+extern "C" fn cxx_guard_abort(guard_obj: *mut u8) {
+    if !guard_obj.is_null() {
+        let flag = unsafe { &*(guard_obj as *const AtomicU8) };
+        flag.store(0, Ordering::SeqCst);
+    }
+}
+
+extern "C" fn cxx_allocate_exception(thrown_size: usize) -> *mut libc::c_void {
+    let _guard = HostFsGuard::enter();
+    let raw = alloc_aligned(thrown_size + 128, 16) as *mut u8;
+    if raw.is_null() {
+        ptr::null_mut()
+    } else {
+        unsafe { raw.add(128) as *mut libc::c_void }
+    }
+}
+
+extern "C" fn cxx_free_exception(_thrown_obj: *mut libc::c_void) {}
+
+extern "C" fn cxx_throw(thrown_obj: *mut libc::c_void, tinfo: usize, _dest: usize) -> ! {
+    let _guard = HostFsGuard::enter();
+    eprintln!(
+        "[C++ ABI] Uncaught C++ exception thrown (obj={:#x}, typeinfo={:#x})",
+        thrown_obj as usize, tinfo
+    );
+    unsafe { libc::_exit(1) }
+}
+
+extern "C" fn cxx_begin_catch(unwind_arg: *mut libc::c_void) -> *mut libc::c_void {
+    unwind_arg
+}
+
+extern "C" fn cxx_end_catch() {}
+
+extern "C" fn cxx_dynamic_cast(
+    sub: *const libc::c_void,
+    _src_type: usize,
+    _dst_type: usize,
+    _src2dst_offset: isize,
+) -> *const libc::c_void {
+    sub
+}
 extern "C" fn sce_memcpy(dst: *mut u8, src: *const u8, n: usize) -> *mut u8 {
     if !dst.is_null() && !src.is_null() && n > 0 {
         unsafe {
@@ -189,6 +267,30 @@ pub fn register_by_name(handlers: &mut HashMap<&'static str, usize>) {
     handlers.insert("realloc", sce_realloc as *const () as usize);
     handlers.insert("posix_memalign", sce_posix_memalign as *const () as usize);
     handlers.insert("free", sce_free as *const () as usize);
+
+    // C++ operator new / delete (Itanium C++ ABI mangled symbols)
+    handlers.insert("_Znwm", sce_malloc as *const () as usize);
+    handlers.insert("_Znam", sce_malloc as *const () as usize);
+    handlers.insert("_ZnwmSt11align_val_t", cxx_operator_new_aligned as *const () as usize);
+    handlers.insert("_ZnamSt11align_val_t", cxx_operator_new_aligned as *const () as usize);
+    handlers.insert("_ZdlPv", sce_free as *const () as usize);
+    handlers.insert("_ZdaPv", sce_free as *const () as usize);
+    handlers.insert("_ZdlPvm", cxx_operator_delete_sized as *const () as usize);
+    handlers.insert("_ZdaPvm", cxx_operator_delete_sized as *const () as usize);
+
+    // Itanium C++ ABI runtime, static guards, exceptions & RTTI
+    handlers.insert("__cxa_pure_virtual", cxx_pure_virtual as *const () as usize);
+    handlers.insert("__cxa_atexit", cxx_atexit as *const () as usize);
+    handlers.insert("__cxa_guard_acquire", cxx_guard_acquire as *const () as usize);
+    handlers.insert("__cxa_guard_release", cxx_guard_release as *const () as usize);
+    handlers.insert("__cxa_guard_abort", cxx_guard_abort as *const () as usize);
+    handlers.insert("__cxa_allocate_exception", cxx_allocate_exception as *const () as usize);
+    handlers.insert("__cxa_free_exception", cxx_free_exception as *const () as usize);
+    handlers.insert("__cxa_throw", cxx_throw as *const () as usize);
+    handlers.insert("__cxa_begin_catch", cxx_begin_catch as *const () as usize);
+    handlers.insert("__cxa_end_catch", cxx_end_catch as *const () as usize);
+    handlers.insert("__dynamic_cast", cxx_dynamic_cast as *const () as usize);
+
     handlers.insert("memcpy", sce_memcpy as *const () as usize);
     handlers.insert("memmove", sce_memmove as *const () as usize);
     handlers.insert("memset", sce_memset as *const () as usize);
