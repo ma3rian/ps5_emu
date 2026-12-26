@@ -1,6 +1,7 @@
-/target
+/target/
 *.o
 *.elf
-/game_data
-/save_data
-/screenshots
+/games/
+/game_data/
+/save_data/
+/screenshots/
