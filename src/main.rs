@@ -297,7 +297,7 @@ fn run_graphical_title_picker(
                     continue;
                 }
                 match event {
-                    Event::Quit { .. } => unsafe { libc::_exit(0); },
+                    Event::Quit { .. } => std::process::exit(0);,
                     Event::KeyDown { keycode: Some(Keycode::Escape), repeat: false, .. }
 
                     | Event::GamepadButtonDown { button: Button::East | Button::Guide, .. } => { keymap_open = false; }
@@ -368,7 +368,7 @@ fn run_graphical_title_picker(
             if calib_open {
                 let mut act_cal = false;
                 match event {
-                    Event::Quit { .. } => unsafe { libc::_exit(0); },
+                    Event::Quit { .. } => std::process::exit(0);,
                     Event::GamepadAdded { which, .. } => {
                         if let Some(ref sub) = gp_subsys {
                             if let Ok(gp) = sub.open(which) {
@@ -489,7 +489,7 @@ fn run_graphical_title_picker(
                 }
                 let mut act_g = false;
                 match event {
-                    Event::Quit { .. } => unsafe { libc::_exit(0); },
+                    Event::Quit { .. } => std::process::exit(0);,
                     Event::KeyDown { keycode: Some(Keycode::Escape), repeat: false, .. }
 
                     | Event::GamepadButtonDown { button: Button::East | Button::Guide | Button::Start, .. } => { gear_open = false; }
@@ -572,7 +572,7 @@ fn run_graphical_title_picker(
             if menu_open {
                 let mut activate_menu = false;
                 match event {
-                    Event::Quit { .. } => unsafe { libc::_exit(0); },
+                    Event::Quit { .. } => std::process::exit(0);,
                     Event::KeyDown { keycode: Some(Keycode::Escape), repeat: false, .. }
 
                     | Event::GamepadButtonDown { button: Button::East | Button::Guide | Button::Start, .. } => {
@@ -619,7 +619,7 @@ fn run_graphical_title_picker(
                             keymap_idx = 0;
                             keymap_waiting = false;
                         }
-                        2 => unsafe { libc::_exit(0); },
+                        2 => std::process::exit(0);,
                         _ => {}
                     }
                 }
@@ -627,7 +627,7 @@ fn run_graphical_title_picker(
             }
             if let Some(ref mut buf) = editing_profile {
             match event {
-                    Event::Quit { .. } => unsafe { libc::_exit(0); },
+                    Event::Quit { .. } => std::process::exit(0);,
                     Event::KeyDown { keycode: Some(Keycode::Escape), .. } => {
                         editing_profile = None;
                         for i in 0..paths.len() {
@@ -688,7 +688,7 @@ fn run_graphical_title_picker(
                 continue;
             }
             match event {
-                Event::Quit { .. } => unsafe { libc::_exit(0); },
+                Event::Quit { .. } => std::process::exit(0);,
                 Event::KeyDown {
                     keycode: Some(Keycode::Escape),
                     repeat: false,
@@ -1177,6 +1177,24 @@ fn run_graphical_title_picker(
     }
 }
 fn browse_for_ps5_binary() -> Option<String> {
+    #[cfg(target_os = "windows")]
+    {
+        let ps_script = "Add-Type -AssemblyName System.Windows.Forms; $f = New-Object System.Windows.Forms.OpenFileDialog; $f.Filter = 'PS5 Binaries (*.elf;*.self;*.pkg)|*.elf;*.self;*.pkg|All Files (*.*)|*.*'; if ($f.ShowDialog() -eq 'OK') { Write-Output $f.FileName }";
+        if let Ok(out) = std::process::Command::new("powershell")
+            .args(["-NoProfile", "-STA", "-Command", ps_script])
+            .output()
+        {
+            if out.status.success() {
+                let p = String::from_utf8_lossy(&out.stdout).trim().to_string();
+                if !p.is_empty() {
+                    return Some(p);
+                }
+            }
+        }
+        return None;
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
     if let Ok(out) = std::process::Command::new("kdialog")
         .args(["--getopenfilename", ".", "*.elf *.self *.pkg | PS5 Binaries (*.elf, *.self, *.pkg)"])
         .output()
@@ -1205,6 +1223,7 @@ fn browse_for_ps5_binary() -> Option<String> {
     }
     println!("[Launcher] Install kdialog or zenity to browse files graphically, or place files in ./games/");
     None
+    }
 }
 
 fn return_to_main_menu() -> ! {
@@ -1212,7 +1231,7 @@ fn return_to_main_menu() -> ! {
     if let Ok(exe) = std::env::current_exe() {
         let _ = std::process::Command::new(exe).spawn();
     }
-    unsafe { libc::_exit(0); }
+    std::process::exit(0);
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -1425,7 +1444,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     loop {
         for event in event_pump.poll_iter() {
             match event {
-                Event::Quit { .. } => unsafe { libc::_exit(0); },
+                Event::Quit { .. } => std::process::exit(0);,
                 Event::KeyDown {
                     keycode: Some(Keycode::F1 | Keycode::Tab),
                     repeat: false,
