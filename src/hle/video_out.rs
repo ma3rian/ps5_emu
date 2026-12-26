@@ -74,11 +74,11 @@ pub fn submit_compute_dispatch(
     }
 }
 
-pub fn render_launcher_frame(items: &[(String, String)], selected_idx: usize, scroll_pos: f32, focus_dots: bool, menu_open: bool, menu_focused: bool, menu_idx: usize, menu_items: &[(String, String)], calib_open: bool, calib_idx: usize, keymap_open: bool, keymap_idx: usize, keymap_waiting: bool, keymap_nordic: bool, keymap_binds: &[(String, String)], gear_open: bool, gear_focused: bool, gear_idx: usize, fps_typing: bool, fps_buf: &str, is_fullscreen: bool, audio_enabled: bool) {
+pub fn render_launcher_frame(items: &[(String, String)], selected_idx: usize, scroll_pos: f32, play_focused: bool, focus_dots: bool, menu_open: bool, menu_focused: bool, menu_idx: usize, menu_items: &[(String, String)], calib_open: bool, calib_idx: usize, keymap_open: bool, keymap_idx: usize, keymap_waiting: bool, keymap_nordic: bool, keymap_binds: &[(String, String)], gear_open: bool, gear_focused: bool, gear_idx: usize, fps_typing: bool, fps_buf: &str, is_fullscreen: bool, audio_enabled: bool) {
     if let Some(lock) = VIDEO_STATE.get() {
         if let Ok(state) = lock.lock() {
             if let Some(ref presenter) = state.presenter {
-                presenter.draw_launcher_ui(items, selected_idx, scroll_pos, focus_dots, menu_open, menu_focused, menu_idx, menu_items, calib_open, calib_idx, keymap_open, keymap_idx, keymap_waiting, keymap_nordic, keymap_binds, gear_open, gear_focused, gear_idx, fps_typing, fps_buf, is_fullscreen, audio_enabled);
+                presenter.draw_launcher_ui(items, selected_idx, scroll_pos, play_focused, focus_dots, menu_open, menu_focused, menu_idx, menu_items, calib_open, calib_idx, keymap_open, keymap_idx, keymap_waiting, keymap_nordic, keymap_binds, gear_open, gear_focused, gear_idx, fps_typing, fps_buf, is_fullscreen, audio_enabled);
             }
         }
     }

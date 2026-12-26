@@ -215,6 +215,7 @@ fn run_graphical_title_picker(
     let mut is_fullscreen = false;
     let mut frames_shown: u32 = 0;
     let mut editing_profile: Option<String> = None;
+    let mut play_focused = false;
     let mut focus_dots = false;
     let mut scroll_pos: f32 = 0.0;
     let mut edge_vel: f32 = 0.0;
@@ -734,7 +735,7 @@ fn run_graphical_title_picker(
                 } => {
                     if gear_focused { gear_open = true; menu_open = false; continue; }
                     if menu_focused { menu_open = true; gear_open = false; continue; }
-                    if focus_dots { focus_dots = false; } else { menu_focused = true; }
+                    if focus_dots { focus_dots = false; play_focused = true; } else if play_focused { play_focused = false; } else { menu_focused = true; }
                 }
                 Event::KeyDown {
                     keycode: Some(Keycode::Left | Keycode::A),
@@ -1168,7 +1169,7 @@ fn run_graphical_title_picker(
                 let _ = gp.set_led(r, g, b);
             }
         }
-        hle::video_out::render_launcher_frame(&items, selected, scroll_pos, focus_dots, menu_open, menu_focused, menu_idx, &menu_items, calib_open, calib_idx, keymap_open, keymap_idx, keymap_waiting, keymap_nordic, &keymap_binds, gear_open, gear_focused, gear_idx, fps_typing, &fps_buf, is_fullscreen, audio_enabled);
+        hle::video_out::render_launcher_frame(&items, selected, scroll_pos, play_focused, focus_dots, menu_open, menu_focused, menu_idx, &menu_items, calib_open, calib_idx, keymap_open, keymap_idx, keymap_waiting, keymap_nordic, &keymap_binds, gear_open, gear_focused, gear_idx, fps_typing, &fps_buf, is_fullscreen, audio_enabled);
         frames_shown = frames_shown.saturating_add(1);
         if !gpu::hud::is_vsync_enabled() {
             thread::sleep(Duration::from_millis(2));

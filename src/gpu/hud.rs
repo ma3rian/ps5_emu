@@ -131,6 +131,7 @@ pub fn build_launcher_ui_vertices(
     items: &[(String, String)],
     selected_idx: usize,
     scroll_pos: f32,
+    play_focused: bool,
     focus_dots: bool,
     menu_open: bool,
     menu_focused: bool,
@@ -296,11 +297,11 @@ pub fn build_launcher_ui_vertices(
         let is_save_mgr = sel_title.contains("SAVEDATA");
         let btn_label = if is_save_mgr { "CLEAR SAVES" } else { "PLAY" };
         let btn_w = if is_save_mgr { 230.0 } else { 190.0 };
-        let play_focused = !focus_dots && !menu_focused && !gear_focused;
+        let p_foc = play_focused && !focus_dots && !menu_focused && !gear_focused;
         let dots_focused = focus_dots && !menu_focused && !gear_focused;
-        draw_ps5_focus_frame(&mut verts, screen_w, screen_h, hero_x, btn_y, btn_w, 46.0, play_focused);
-        push_rect(&mut verts, screen_w, screen_h, hero_x, btn_y, btn_w, 46.0, if play_focused { [0.96, 0.98, 1.0, 1.0] } else { [0.14, 0.22, 0.36, 0.88] });
-        draw_ps5_text(&mut verts, screen_w, screen_h, hero_x + 42.0, btn_y + 14.0, 2.0, btn_label, if play_focused { [0.04, 0.08, 0.18, 1.0] } else { [0.95, 0.98, 1.0, 1.0] });
+        draw_ps5_focus_frame(&mut verts, screen_w, screen_h, hero_x, btn_y, btn_w, 46.0, p_foc);
+        push_rect(&mut verts, screen_w, screen_h, hero_x, btn_y, btn_w, 46.0, if p_foc { [0.96, 0.98, 1.0, 1.0] } else { [0.14, 0.22, 0.36, 0.88] });
+        draw_ps5_text(&mut verts, screen_w, screen_h, hero_x + 42.0, btn_y + 14.0, 2.0, btn_label, if p_foc { [0.04, 0.08, 0.18, 1.0] } else { [0.95, 0.98, 1.0, 1.0] });
 
         draw_ps5_focus_frame(&mut verts, screen_w, screen_h, hero_x + btn_w + 18.0, btn_y, 54.0, 46.0, dots_focused);
         push_rect(&mut verts, screen_w, screen_h, hero_x + btn_w + 18.0, btn_y, 54.0, 46.0, if dots_focused { [0.96, 0.98, 1.0, 1.0] } else { [0.14, 0.22, 0.36, 0.88] });
