@@ -635,6 +635,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         }
 
+        if event_pump.keyboard_state().is_scancode_pressed(sdl3::keyboard::Scancode::Escape) {
+            return_to_main_menu();
+        }
         let keys: Vec<_> = event_pump
             .keyboard_state()
             .pressed_scancodes()
