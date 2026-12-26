@@ -14,6 +14,7 @@ pub enum SrcOperand {
     LiteralBits(u32),
 }
 
+#[allow(dead_code)]
 #[derive(Debug)]
 pub enum Rdna2Inst {
     SEndPgm,
@@ -59,7 +60,6 @@ pub fn decode_rdna2_shader(code_ptr: *const u32, max_dwords: usize) -> Vec<Rdna2
         let w0 = words[i];
         i += 1;
 
-        // SOPP (9-bit prefix 0b101111111 = 0x17F)
         if (w0 >> 23) == 0x17F {
             let op = (w0 >> 16) & 0x7F;
             match op {
@@ -73,7 +73,6 @@ pub fn decode_rdna2_shader(code_ptr: *const u32, max_dwords: usize) -> Vec<Rdna2
             continue;
         }
 
-        // VOP1 (7-bit prefix 0b0111111 = 0x3F)
         if (w0 >> 25) == 0x3F {
             let op = (w0 >> 9) & 0xFF;
             let src0_raw = w0 & 0x1FF;
@@ -95,7 +94,6 @@ pub fn decode_rdna2_shader(code_ptr: *const u32, max_dwords: usize) -> Vec<Rdna2
             continue;
         }
 
-        // VOPC (7-bit prefix 0b0111110 = 0x3E)
         if (w0 >> 25) == 0x3E {
             let op = (w0 >> 17) & 0xFF;
             let vsrc1 = ((w0 >> 9) & 0xFF) as u8;
@@ -118,7 +116,6 @@ pub fn decode_rdna2_shader(code_ptr: *const u32, max_dwords: usize) -> Vec<Rdna2
             continue;
         }
 
-        // VOP3 (6-bit prefix 0b110101 = 0x35, 64-bit encoding)
         if (w0 >> 26) == 0x35 && i < words.len() {
             let w1 = words[i];
             i += 1;
@@ -135,7 +132,6 @@ pub fn decode_rdna2_shader(code_ptr: *const u32, max_dwords: usize) -> Vec<Rdna2
             continue;
         }
 
-        // MIMG IMAGE_SAMPLE (6-bit prefix 0b111100 = 0x3C, 64-bit encoding)
         if (w0 >> 26) == 0x3C && i < words.len() {
             let w1 = words[i];
             i += 1;
@@ -147,7 +143,6 @@ pub fn decode_rdna2_shader(code_ptr: *const u32, max_dwords: usize) -> Vec<Rdna2
             continue;
         }
 
-        // VOP2 (1-bit prefix 0)
         if (w0 >> 31) == 0 {
             let op = (w0 >> 25) & 0x3F;
             let vdst = ((w0 >> 17) & 0xFF) as u8;
@@ -170,7 +165,6 @@ pub fn decode_rdna2_shader(code_ptr: *const u32, max_dwords: usize) -> Vec<Rdna2
             continue;
         }
 
-        // EXP (6-bit prefix 0b111110 = 0x3E)
         if (w0 >> 26) == 0x3E && i < words.len() {
             let w1 = words[i];
             i += 1;
@@ -214,12 +208,6 @@ fn emit_dynamic_textured_fragment_spirv(insts: &[Rdna2Inst], uses_texture: bool)
         id
     };
 
-    // Fixed IDs:
-    // %1 = void, %2 = fn(), %3 = f32, %6 = vec4<f32>, %7 = ptr Output vec4,
-    // %9 = mrt0 (loc 0), %10 = 0.0f, %11 = 1.0f, %12 = ptr Input vec4,
-    // %13 = v_color (loc 0), %14 = vec2<f32>, %15 = ptr Input vec2, %16 = v_uv (loc 1),
-    // %17 = OpTypeImage 2D, %18 = OpTypeSampledImage %17, %19 = ptr UniformConstant %18,
-    // %20 = u_tex (set 0, binding 0), %21 = bool
     let mut decls: Vec<u32> = vec![
         (2 << 16) | 19, 1,
         (3 << 16) | 33, 2, 1,
@@ -305,20 +293,20 @@ fn emit_dynamic_textured_fragment_spirv(insts: &[Rdna2Inst], uses_texture: bool)
                 let b = vgpr[(vsrc1 as usize) & 0xF];
                 let cmp_id = alloc_id();
                 let sel_id = alloc_id();
-                body.extend_from_slice(&[(5 << 16) | 186, 21, cmp_id, a, b]); // OpFOrdGreaterThan
-                body.extend_from_slice(&[(6 << 16) | 169, 3, sel_id, cmp_id, 11, 10]); // OpSelect 1.0 : 0.0
+                body.extend_from_slice(&[(5 << 16) | 186, 21, cmp_id, a, b]);
+                body.extend_from_slice(&[(6 << 16) | 169, 3, sel_id, cmp_id, 11, 10]);
                 vgpr[0] = sel_id;
             }
             Rdna2Inst::ImageSample { vdst_base, .. } => {
                 let uv_id = alloc_id();
                 let img_id = alloc_id();
                 let samp_vec = alloc_id();
-                body.extend_from_slice(&[(4 << 16) | 61, 14, uv_id, 16]); // OpLoad v_uv
-                body.extend_from_slice(&[(4 << 16) | 61, 18, img_id, 20]); // OpLoad u_tex
-                body.extend_from_slice(&[(5 << 16) | 87, 6, samp_vec, img_id, uv_id]); // OpImageSampleImplicitLod
+                body.extend_from_slice(&[(4 << 16) | 61, 14, uv_id, 16]);
+                body.extend_from_slice(&[(4 << 16) | 61, 18, img_id, 20]);
+                body.extend_from_slice(&[(5 << 16) | 87, 6, samp_vec, img_id, uv_id]);
                 for comp in 0..4u32 {
                     let c_id = alloc_id();
-                    body.extend_from_slice(&[(5 << 16) | 81, 3, c_id, samp_vec, comp]); // OpCompositeExtract
+                    body.extend_from_slice(&[(5 << 16) | 81, 3, c_id, samp_vec, comp]);
                     vgpr[((vdst_base as usize) + comp as usize) & 0xF] = c_id;
                 }
             }
@@ -362,10 +350,6 @@ fn emit_dynamic_textured_fragment_spirv(insts: &[Rdna2Inst], uses_texture: bool)
     spv
 }
 
-// Vertex shader passing:
-//   loc 0: in_pos (vec4) -> gl_Position = u_mvp * in_pos
-//   loc 1: in_color (vec4) -> out_color (loc 0)
-//   loc 2: in_uv (vec2) -> out_uv (loc 1)
 fn emit_3d_mvp_color_uv_vertex_spirv() -> Vec<u32> {
     vec![
         SPIRV_MAGIC, SPIRV_VERSION_1_3, 0x0001_0000, 34, 0,

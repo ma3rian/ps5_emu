@@ -1,11 +1,70 @@
 use byteorder::{BigEndian, LittleEndian, ReadBytesExt};
 use std::fs;
-use std::io::{Cursor, Read, Seek, SeekFrom};
-use std::path::Path;
+use std::io::{self, Cursor, Read, Seek, SeekFrom, Write};
+use std::path::{Path, PathBuf};
 
 const PKG_MAGIC: u32 = 0x7F43_4E54;
 const SELF_MAGIC: u32 = 0x1D3D_154F;
 const ELF_MAGIC: u32 = 0x7F45_4C46;
+
+pub fn scan_ps5_binaries(dirs: &[&Path]) -> Vec<PathBuf> {
+    let mut found = Vec::new();
+    for dir in dirs {
+        if let Ok(entries) = fs::read_dir(dir) {
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if !path.is_file() {
+                    continue;
+                }
+                if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
+                    let lower = ext.to_ascii_lowercase();
+                    if matches!(lower.as_str(), "elf" | "self" | "pkg" | "bin") {
+                        found.push(path);
+                    }
+                }
+            }
+        }
+    }
+    found.sort();
+    found.dedup();
+    found
+}
+
+pub fn interactive_pick_binary(search_dir: Option<&Path>) -> Result<String, Box<dyn std::error::Error>> {
+    let _ = fs::create_dir_all("./games");
+    let candidates = if let Some(dir) = search_dir {
+        scan_ps5_binaries(&[dir])
+    } else {
+        scan_ps5_binaries(&[Path::new("."), Path::new("./games")])
+    };
+
+    println!("\n========================================================");
+    println!("         ps5_emu — PlayStation 5 Game Launcher");
+    println!("========================================================");
+    println!("  [0] Built-in Software Framebuffer Demo (--demo)");
+
+    for (idx, path) in candidates.iter().enumerate() {
+        let size_kb = fs::metadata(path).map(|m| m.len() / 1024).unwrap_or(0);
+        println!("  [{}] {} ({} KB)", idx + 1, path.display(), size_kb);
+    }
+
+    if candidates.is_empty() {
+        println!("\n  (Tip: Place .elf, .self, or .pkg files in ./ or ./games/)");
+    }
+
+    print!("\nSelect title number [0-{}]: ", candidates.len());
+    io::stdout().flush()?;
+
+    let mut input = String::new();
+    io::stdin().read_line(&mut input)?;
+    let choice: usize = input.trim().parse().unwrap_or(0);
+
+    if choice == 0 || choice > candidates.len() {
+        Ok("--demo".to_string())
+    } else {
+        Ok(candidates[choice - 1].to_string_lossy().into_owned())
+    }
+}
 
 pub fn load_ps5_executable(input_path: &str) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
     let data = fs::read(input_path)?;

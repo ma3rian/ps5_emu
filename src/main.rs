@@ -10,6 +10,7 @@ use sdl3::keyboard::{Keycode, Mod};
 use std::arch::asm;
 use std::env;
 use std::fs;
+use std::path::Path;
 use std::ptr;
 use std::thread;
 use std::time::Duration;
@@ -90,10 +91,13 @@ fn run_guest_video_demo() {
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<String> = env::args().collect();
-    if args.len() < 2 {
-        eprintln!("Usage: {} <path_to_ps5.elf_or_pkg | --demo>", args[0]);
-        std::process::exit(1);
-    }
+    let target_arg = if args.len() < 2 {
+        loader::interactive_pick_binary(None)?
+    } else if Path::new(&args[1]).is_dir() {
+        loader::interactive_pick_binary(Some(Path::new(&args[1])))?
+    } else {
+        args[1].clone()
+    };
 
     fs::create_dir_all("./game_data")?;
     fs::create_dir_all("./save_data")?;
@@ -113,8 +117,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         println!("[libScePad] Connected controller: {}", gp.name().unwrap_or_default());
     }
 
+    let title = format!(
+        "ps5_emu - {} - Vulkan 1.4 (RTX 4080 SUPER) [F1: HUD | F2: V-Sync | F11: Fullscreen]",
+        target_arg
+    );
     let mut window = video_subsystem
-        .window("ps5_emu - Vulkan 1.4 (RTX 4080 SUPER) [F1: HUD | F2: V-Sync | F11: Fullscreen]", 1280, 720)
+        .window(&title, 1280, 720)
         .vulkan()
         .resizable()
         .position_centered()
@@ -122,12 +130,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let presenter = gpu::VulkanPresenter::new(&window)?;
     hle::video_out::init_video_out(presenter);
-    if args[1] == "--demo" {
+    if target_arg == "--demo" {
         thread::spawn(|| {
             run_guest_video_demo();
         });
     } else {
-        let binary_data = loader::load_ps5_executable(&args[1])?;
+        let binary_data = loader::load_ps5_executable(&target_arg)?;
         let elf = Elf::parse(&binary_data)?;
 
         let base_addr: usize = if elf.header.e_type == goblin::elf::header::ET_DYN {
