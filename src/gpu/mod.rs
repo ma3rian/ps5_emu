@@ -383,9 +383,9 @@ impl VulkanPresenter {
         }
     }
 
-    pub fn draw_launcher_ui(&self, items: &[(String, String)], selected_idx: usize) {
+    pub fn draw_launcher_ui(&self, items: &[(String, String)], selected_idx: usize, focus_dots: bool) {
         let extent = self.sc.lock().unwrap().extent;
-        let verts = hud::build_launcher_ui_vertices(extent.width as f32, extent.height as f32, items, selected_idx);
+        let verts = hud::build_launcher_ui_vertices(extent.width as f32, extent.height as f32, items, selected_idx, focus_dots);
         let vcount = (verts.len() / 8) as u32;
         if vcount == 0 {
             return;

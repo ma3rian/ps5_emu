@@ -224,6 +224,7 @@ fn run_graphical_title_picker(
     let mut is_fullscreen = false;
     let mut frames_shown: u32 = 0;
     let mut editing_profile: Option<String> = None;
+    let mut focus_dots = false;
 
     loop {
         for event in event_pump.poll_iter() {
@@ -314,21 +315,41 @@ fn run_graphical_title_picker(
                     editing_profile = Some(String::new());
                 }
                 Event::KeyDown {
-                    keycode: Some(Keycode::Up | Keycode::Left | Keycode::W | Keycode::A),
+                    keycode: Some(Keycode::Down | Keycode::S),
                     ..
                 }
                 | Event::GamepadButtonDown {
-                    button: Button::DPadUp | Button::DPadLeft,
+                    button: Button::DPadDown,
+                    ..
+                } => {
+                    focus_dots = true;
+                }
+                Event::KeyDown {
+                    keycode: Some(Keycode::Up | Keycode::W),
+                    ..
+                }
+                | Event::GamepadButtonDown {
+                    button: Button::DPadUp,
+                    ..
+                } => {
+                    focus_dots = false;
+                }
+                Event::KeyDown {
+                    keycode: Some(Keycode::Left | Keycode::A),
+                    ..
+                }
+                | Event::GamepadButtonDown {
+                    button: Button::DPadLeft,
                     ..
                 } => {
                     selected = if selected == 0 { paths.len() - 1 } else { selected - 1 };
                 }
                 Event::KeyDown {
-                    keycode: Some(Keycode::Down | Keycode::Right | Keycode::S | Keycode::D),
+                    keycode: Some(Keycode::Right | Keycode::D),
                     ..
                 }
                 | Event::GamepadButtonDown {
-                    button: Button::DPadDown | Button::DPadRight,
+                    button: Button::DPadRight,
                     ..
                 } => {
                     selected = (selected + 1) % paths.len();
@@ -358,6 +379,18 @@ fn run_graphical_title_picker(
                         items[selected].0 = format!("TYPE NAME: {}_", cur);
                         items[selected].1 = "[ENTER] SAVE   [ESC] CANCEL".to_string();
                         editing_profile = Some(cur);
+                        continue;
+                    }
+                    if focus_dots {
+                        focus_dots = false;
+                        if paths.get(selected).map(|s| s == "--profile").unwrap_or(false) {
+                            items[selected].0 = "TYPE NAME: _".to_string();
+                            items[selected].1 = "[ENTER] SAVE   [ESC] CANCEL".to_string();
+                            editing_profile = Some(String::new());
+                        } else if let Some(chosen) = browse_for_ps5_binary() {
+                            record_recent_title(&chosen);
+                            return Some(chosen);
+                        }
                         continue;
                     }
                     if paths[selected] == "--profile" {
@@ -520,7 +553,7 @@ fn run_graphical_title_picker(
             }
         }
 
-        hle::video_out::render_launcher_frame(&items, selected);
+        hle::video_out::render_launcher_frame(&items, selected, focus_dots);
         frames_shown = frames_shown.saturating_add(1);
         thread::sleep(Duration::from_millis(16));
     }

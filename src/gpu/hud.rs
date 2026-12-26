@@ -119,6 +119,7 @@ pub fn build_launcher_ui_vertices(
     screen_h: f32,
     items: &[(String, String)],
     selected_idx: usize,
+    focus_dots: bool,
 ) -> Vec<f32> {
     let mut verts: Vec<f32> = Vec::with_capacity(48000 * 8);
     let t = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs_f32()).unwrap_or(0.0);
@@ -212,12 +213,20 @@ pub fn build_launcher_ui_vertices(
         let is_save_mgr = sel_title.contains("SAVEDATA");
         let btn_label = if is_save_mgr { "CLEAR SAVES" } else { "PLAY" };
         let btn_w = if is_save_mgr { 230.0 } else { 190.0 };
-        push_rect(&mut verts, screen_w, screen_h, hero_x - 3.0, btn_y - 3.0, btn_w + 6.0, 52.0, [0.35, 0.82, 1.0, 0.65]);
-        push_rect(&mut verts, screen_w, screen_h, hero_x, btn_y, btn_w, 46.0, [0.96, 0.98, 1.0, 1.0]);
+        if !focus_dots {
+            push_rect(&mut verts, screen_w, screen_h, hero_x - 4.0, btn_y - 4.0, btn_w + 8.0, 54.0, [0.35, 0.85, 1.0, 0.95]);
+        }
+        push_rect(&mut verts, screen_w, screen_h, hero_x, btn_y, btn_w, 46.0, if focus_dots { [0.75, 0.82, 0.92, 0.90] } else { [0.96, 0.98, 1.0, 1.0] });
         draw_ps5_text(&mut verts, screen_w, screen_h, hero_x + 42.0, btn_y + 14.0, 2.0, btn_label, [0.04, 0.08, 0.18, 1.0]);
 
-        push_rect(&mut verts, screen_w, screen_h, hero_x + btn_w + 18.0, btn_y, 54.0, 46.0, [0.14, 0.22, 0.36, 0.85]);
-        draw_ps5_text(&mut verts, screen_w, screen_h, hero_x + btn_w + 31.0, btn_y + 14.0, 2.0, "...", [0.95, 0.98, 1.0, 1.0]);
+        if focus_dots {
+            push_rect(&mut verts, screen_w, screen_h, hero_x + btn_w + 14.0, btn_y - 4.0, 62.0, 54.0, [0.35, 0.85, 1.0, 0.95]);
+            push_rect(&mut verts, screen_w, screen_h, hero_x + btn_w + 18.0, btn_y, 54.0, 46.0, [0.96, 0.98, 1.0, 1.0]);
+            draw_ps5_text(&mut verts, screen_w, screen_h, hero_x + btn_w + 31.0, btn_y + 14.0, 2.0, "...", [0.04, 0.08, 0.18, 1.0]);
+        } else {
+            push_rect(&mut verts, screen_w, screen_h, hero_x + btn_w + 18.0, btn_y, 54.0, 46.0, [0.14, 0.22, 0.36, 0.85]);
+            draw_ps5_text(&mut verts, screen_w, screen_h, hero_x + btn_w + 31.0, btn_y + 14.0, 2.0, "...", [0.95, 0.98, 1.0, 1.0]);
+        }
     }
 
     let bar_y = screen_h - 42.0;

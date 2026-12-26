@@ -74,11 +74,11 @@ pub fn submit_compute_dispatch(
     }
 }
 
-pub fn render_launcher_frame(items: &[(String, String)], selected_idx: usize) {
+pub fn render_launcher_frame(items: &[(String, String)], selected_idx: usize, focus_dots: bool) {
     if let Some(lock) = VIDEO_STATE.get() {
         if let Ok(state) = lock.lock() {
             if let Some(ref presenter) = state.presenter {
-                presenter.draw_launcher_ui(items, selected_idx);
+                presenter.draw_launcher_ui(items, selected_idx, focus_dots);
             }
         }
     }
