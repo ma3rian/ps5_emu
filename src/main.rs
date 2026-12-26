@@ -411,10 +411,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     let mut is_fullscreen = false;
-    'running: loop {
+    loop {
         for event in event_pump.poll_iter() {
             match event {
-                Event::Quit { .. } => break 'running,
+                Event::Quit { .. } => unsafe { libc::_exit(0); },
                 Event::KeyDown {
                     keycode: Some(Keycode::F1 | Keycode::Tab),
                     repeat: false,
@@ -474,6 +474,5 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
         thread::sleep(Duration::from_millis(8));
     }
-
-    Ok(())
+    
 }
