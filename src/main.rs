@@ -208,8 +208,9 @@ fn run_graphical_title_picker(
     search_dir: Option<&Path>,
 ) -> Option<String> {
     let (mut items, mut paths) = build_launcher_entries(search_dir);
-    let mut selected: usize = 0;
+    let mut selected: usize = if paths.len() > 1 { 1 } else { 0 };
     let mut is_fullscreen = false;
+    let opened_at = std::time::Instant::now();
 
     loop {
         for event in event_pump.poll_iter() {
@@ -278,7 +279,7 @@ fn run_graphical_title_picker(
                     keycode: Some(Keycode::Return | Keycode::Space),
                     keymod,
                     ..
-                } if !keymod.intersects(Mod::LALTMOD | Mod::RALTMOD) => {
+                } if !keymod.intersects(Mod::LALTMOD | Mod::RALTMOD) && opened_at.elapsed().as_millis() > 250 => {
                     if paths[selected] == "--clear-saves" {
                         clear_savedata_files();
                         let rebuilt = build_launcher_entries(search_dir);
