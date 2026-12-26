@@ -445,21 +445,65 @@ fn run_graphical_title_picker(
                 }
                 Event::MouseButtonDown {
                     mouse_btn: MouseButton::Left,
+                    x,
                     y,
                     ..
                 } => {
-                    let row_idx = ((y - 176.0) / 46.0).floor() as isize;
-                    if row_idx >= 0 && (row_idx as usize) < paths.len() {
-                        let idx = row_idx as usize;
-                        if paths[idx] == "--clear-saves" {
+                    let (_win_w, win_h) = window.size();
+                    let btn_y = (win_h as f32) - 153.0;
+                    let is_save_mgr = items.get(selected).map(|(t, _)| t.contains("SAVEDATA")).unwrap_or(false);
+                    let btn_w = if is_save_mgr { 230.0 } else { 190.0 };
+
+                    if y >= btn_y && y <= btn_y + 52.0 && x >= 68.0 + btn_w + 12.0 && x <= 68.0 + btn_w + 78.0 {
+                        if paths.get(selected).map(|s| s == "--profile").unwrap_or(false) {
+                            items[selected].0 = "TYPE NAME: _".to_string();
+                            items[selected].1 = "[ENTER] SAVE   [ESC] CANCEL".to_string();
+                            editing_profile = Some(String::new());
+                        } else {
+                            gpu::hud::toggle_hud();
+                        }
+                    } else if y >= btn_y && y <= btn_y + 52.0 && x >= 65.0 && x <= 68.0 + btn_w {
+                        if paths[selected] == "--profile" {
+                            hle::net::cycle_local_profile();
+                            items[selected].0 = format!("LOCAL PROFILE: {}", hle::net::current_profile_label());
+                            gpu::hud::notify_save_activity(&hle::net::current_profile_label());
+                        } else if paths[selected] == "--clear-saves" {
                             clear_savedata_files();
                             let rebuilt = build_launcher_entries(search_dir);
                             items = rebuilt.0;
                             paths = rebuilt.1;
                             selected = selected.min(paths.len().saturating_sub(1));
                         } else {
-                            record_recent_title(&paths[idx]);
-                            return Some(paths[idx].clone());
+                            record_recent_title(&paths[selected]);
+                            return Some(paths[selected].clone());
+                        }
+                    } else if y >= 100.0 && y <= 330.0 && x >= 64.0 {
+                        let start_idx = selected.saturating_sub(1);
+                        let mut cur_x = 64.0f32;
+                        for idx in start_idx..paths.len().min(start_idx + 6) {
+                            let size = if idx == selected { 216.0 } else { 152.0 };
+                            if x >= cur_x && x <= cur_x + size {
+                                if idx == selected {
+                                    if paths[idx] == "--profile" {
+                                        hle::net::cycle_local_profile();
+                                        items[idx].0 = format!("LOCAL PROFILE: {}", hle::net::current_profile_label());
+                                        gpu::hud::notify_save_activity(&hle::net::current_profile_label());
+                                    } else if paths[idx] == "--clear-saves" {
+                                        clear_savedata_files();
+                                        let rebuilt = build_launcher_entries(search_dir);
+                                        items = rebuilt.0;
+                                        paths = rebuilt.1;
+                                        selected = selected.min(paths.len().saturating_sub(1));
+                                    } else {
+                                        record_recent_title(&paths[idx]);
+                                        return Some(paths[idx].clone());
+                                    }
+                                } else {
+                                    selected = idx;
+                                }
+                                break;
+                            }
+                            cur_x += size + 22.0;
                         }
                     }
                 }
