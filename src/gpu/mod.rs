@@ -383,9 +383,9 @@ impl VulkanPresenter {
         }
     }
 
-    pub fn draw_launcher_ui(&self, items: &[(String, String)], selected_idx: usize, scroll_pos: f32, focus_dots: bool, menu_open: bool, menu_idx: usize, menu_items: &[(String, String)], calib_open: bool, calib_idx: usize) {
+    pub fn draw_launcher_ui(&self, items: &[(String, String)], selected_idx: usize, scroll_pos: f32, focus_dots: bool, menu_open: bool, menu_focused: bool, menu_idx: usize, menu_items: &[(String, String)], calib_open: bool, calib_idx: usize) {
         let extent = self.sc.lock().unwrap().extent;
-        let verts = hud::build_launcher_ui_vertices(extent.width as f32, extent.height as f32, items, selected_idx, scroll_pos, focus_dots, menu_open, menu_idx, menu_items, calib_open, calib_idx);
+        let verts = hud::build_launcher_ui_vertices(extent.width as f32, extent.height as f32, items, selected_idx, scroll_pos, focus_dots, menu_open, menu_focused, menu_idx, menu_items, calib_open, calib_idx);
         let vcount = (verts.len() / 8) as u32;
         if vcount == 0 {
             return;

@@ -74,11 +74,11 @@ pub fn submit_compute_dispatch(
     }
 }
 
-pub fn render_launcher_frame(items: &[(String, String)], selected_idx: usize, scroll_pos: f32, focus_dots: bool, menu_open: bool, menu_idx: usize, menu_items: &[(String, String)], calib_open: bool, calib_idx: usize) {
+pub fn render_launcher_frame(items: &[(String, String)], selected_idx: usize, scroll_pos: f32, focus_dots: bool, menu_open: bool, menu_focused: bool, menu_idx: usize, menu_items: &[(String, String)], calib_open: bool, calib_idx: usize) {
     if let Some(lock) = VIDEO_STATE.get() {
         if let Ok(state) = lock.lock() {
             if let Some(ref presenter) = state.presenter {
-                presenter.draw_launcher_ui(items, selected_idx, scroll_pos, focus_dots, menu_open, menu_idx, menu_items, calib_open, calib_idx);
+                presenter.draw_launcher_ui(items, selected_idx, scroll_pos, focus_dots, menu_open, menu_focused, menu_idx, menu_items, calib_open, calib_idx);
             }
         }
     }

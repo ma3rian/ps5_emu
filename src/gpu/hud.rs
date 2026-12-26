@@ -123,6 +123,7 @@ pub fn build_launcher_ui_vertices(
     scroll_pos: f32,
     focus_dots: bool,
     menu_open: bool,
+    menu_focused: bool,
     menu_idx: usize,
     menu_items: &[(String, String)],
     calib_open: bool,
@@ -181,10 +182,15 @@ pub fn build_launcher_ui_vertices(
     draw_ps5_text(&mut verts, screen_w, screen_h, clock_x, 36.0, 1.65, &clock_str, [0.88, 0.93, 1.0, 1.0]);
 
     let sys_x = screen_w - 132.0;
-    let sys_bg = if menu_open { [0.95, 0.98, 1.0, 1.0] } else { [0.12, 0.22, 0.40, 0.92] };
-    let sys_fg = if menu_open { [0.03, 0.07, 0.18, 1.0] } else { [0.95, 0.98, 1.0, 1.0] };
-    push_rect(&mut verts, screen_w, screen_h, sys_x, 26.0, 92.0, 34.0, sys_bg);
-    draw_ps5_text(&mut verts, screen_w, screen_h, sys_x + 14.0, 35.0, 1.55, "MENU", sys_fg);
+    let sys_y = 26.0;
+    let sys_w = 92.0;
+    let sys_h = 34.0;
+    let active_menu_btn = menu_open || menu_focused;
+    draw_ps5_focus_frame(&mut verts, screen_w, screen_h, sys_x, sys_y, sys_w, sys_h, active_menu_btn);
+    let sys_bg = if active_menu_btn { [0.96, 0.98, 1.0, 1.0] } else { [0.10, 0.19, 0.36, 0.94] };
+    let sys_fg = if active_menu_btn { [0.03, 0.07, 0.18, 1.0] } else { [0.95, 0.98, 1.0, 1.0] };
+    push_rect(&mut verts, screen_w, screen_h, sys_x, sys_y, sys_w, sys_h, sys_bg);
+    draw_ps5_text(&mut verts, screen_w, screen_h, sys_x + 14.0, sys_y + 9.0, 1.55, "MENU", sys_fg);
 
     let base_x = 64.0;
     let base_y = 104.0;
@@ -196,17 +202,12 @@ pub fn build_launcher_ui_vertices(
     let game_count = items.iter().filter(|(t, _)| !t.starts_with("LOCAL PROFILE") && !t.starts_with("TYPE NAME") && !t.starts_with("SAVEDATA")).count();
     let mut cur_x = base_x - scroll_pos;
     for (idx, (title, meta)) in items.iter().take(game_count).enumerate() {
-        let is_sel = idx == selected_idx;
-        let size = if is_sel { sel_size } else { norm_size };
-        let ty = if is_sel { base_y } else { base_y + 18.0 };
+        let is_sel = idx == selected_idx && !menu_focused;
+        let size = if idx == selected_idx { sel_size } else { norm_size };
+        let ty = if idx == selected_idx { base_y } else { base_y + 18.0 };
 
         if cur_x + size >= 0.0 && cur_x <= 920.0 {
-            if is_sel {
-                push_rect(&mut verts, screen_w, screen_h, cur_x - 8.0, ty - 8.0, size + 16.0, size + 16.0, [0.22, 0.68, 1.0, 0.45]);
-                push_rect(&mut verts, screen_w, screen_h, cur_x - 4.0, ty - 4.0, size + 8.0, size + 8.0, [0.96, 0.98, 1.0, 1.0]);
-            } else {
-                push_rect(&mut verts, screen_w, screen_h, cur_x - 2.0, ty - 2.0, size + 4.0, size + 4.0, [0.22, 0.34, 0.54, 0.70]);
-            }
+            draw_ps5_focus_frame(&mut verts, screen_w, screen_h, cur_x, ty, size, size, is_sel);
             draw_hd_tile_artwork(&mut verts, screen_w, screen_h, cur_x, ty, size, title, meta, is_sel);
             if meta.contains("RECENT") {
                 push_rect(&mut verts, screen_w, screen_h, cur_x + 8.0, ty + 8.0, 86.0, 22.0, [0.15, 0.65, 1.0, 0.95]);
@@ -234,12 +235,8 @@ pub fn build_launcher_ui_vertices(
         let card_x = 960.0;
         let card_w = 276.0;
         let card_h = 100.0;
-        let is_sel = idx == selected_idx;
-
-        if is_sel {
-            push_rect(&mut verts, screen_w, screen_h, card_x - 5.0, card_y - 5.0, card_w + 10.0, card_h + 10.0, [0.25, 0.72, 1.0, 0.55]);
-            push_rect(&mut verts, screen_w, screen_h, card_x - 2.0, card_y - 2.0, card_w + 4.0, card_h + 4.0, [0.96, 0.98, 1.0, 1.0]);
-        }
+        let is_sel = idx == selected_idx && !menu_focused;
+        draw_ps5_focus_frame(&mut verts, screen_w, screen_h, card_x, card_y, card_w, card_h, is_sel);
         push_rect(&mut verts, screen_w, screen_h, card_x, card_y, card_w, card_h, [0.05, 0.10, 0.22, 0.92]);
         push_rect(&mut verts, screen_w, screen_h, card_x, card_y, 6.0, card_h, if is_prof { [0.25, 0.85, 1.0, 1.0] } else { [0.25, 0.95, 0.62, 1.0] });
 
@@ -264,20 +261,15 @@ pub fn build_launcher_ui_vertices(
         let is_save_mgr = sel_title.contains("SAVEDATA");
         let btn_label = if is_save_mgr { "CLEAR SAVES" } else { "PLAY" };
         let btn_w = if is_save_mgr { 230.0 } else { 190.0 };
-        if !focus_dots {
-            push_rect(&mut verts, screen_w, screen_h, hero_x - 4.0, btn_y - 4.0, btn_w + 8.0, 54.0, [0.35, 0.85, 1.0, 0.95]);
-        }
-        push_rect(&mut verts, screen_w, screen_h, hero_x, btn_y, btn_w, 46.0, if focus_dots { [0.75, 0.82, 0.92, 0.90] } else { [0.96, 0.98, 1.0, 1.0] });
-        draw_ps5_text(&mut verts, screen_w, screen_h, hero_x + 42.0, btn_y + 14.0, 2.0, btn_label, [0.04, 0.08, 0.18, 1.0]);
+        let play_focused = !focus_dots && !menu_focused;
+        let dots_focused = focus_dots && !menu_focused;
+        draw_ps5_focus_frame(&mut verts, screen_w, screen_h, hero_x, btn_y, btn_w, 46.0, play_focused);
+        push_rect(&mut verts, screen_w, screen_h, hero_x, btn_y, btn_w, 46.0, if play_focused { [0.96, 0.98, 1.0, 1.0] } else { [0.14, 0.22, 0.36, 0.88] });
+        draw_ps5_text(&mut verts, screen_w, screen_h, hero_x + 42.0, btn_y + 14.0, 2.0, btn_label, if play_focused { [0.04, 0.08, 0.18, 1.0] } else { [0.95, 0.98, 1.0, 1.0] });
 
-        if focus_dots {
-            push_rect(&mut verts, screen_w, screen_h, hero_x + btn_w + 14.0, btn_y - 4.0, 62.0, 54.0, [0.35, 0.85, 1.0, 0.95]);
-            push_rect(&mut verts, screen_w, screen_h, hero_x + btn_w + 18.0, btn_y, 54.0, 46.0, [0.96, 0.98, 1.0, 1.0]);
-            draw_ps5_text(&mut verts, screen_w, screen_h, hero_x + btn_w + 31.0, btn_y + 14.0, 2.0, "...", [0.04, 0.08, 0.18, 1.0]);
-        } else {
-            push_rect(&mut verts, screen_w, screen_h, hero_x + btn_w + 18.0, btn_y, 54.0, 46.0, [0.14, 0.22, 0.36, 0.85]);
-            draw_ps5_text(&mut verts, screen_w, screen_h, hero_x + btn_w + 31.0, btn_y + 14.0, 2.0, "...", [0.95, 0.98, 1.0, 1.0]);
-        }
+        draw_ps5_focus_frame(&mut verts, screen_w, screen_h, hero_x + btn_w + 18.0, btn_y, 54.0, 46.0, dots_focused);
+        push_rect(&mut verts, screen_w, screen_h, hero_x + btn_w + 18.0, btn_y, 54.0, 46.0, if dots_focused { [0.96, 0.98, 1.0, 1.0] } else { [0.14, 0.22, 0.36, 0.88] });
+        draw_ps5_text(&mut verts, screen_w, screen_h, hero_x + btn_w + 31.0, btn_y + 14.0, 2.0, "...", if dots_focused { [0.04, 0.08, 0.18, 1.0] } else { [0.95, 0.98, 1.0, 1.0] });
     }
 
     let bar_y = screen_h - 42.0;
@@ -307,6 +299,7 @@ pub fn build_launcher_ui_vertices(
             let ry = dy + 66.0 + (i as f32) * 56.0;
             let is_sel = i == menu_idx;
             let is_quit = opt_label.contains("QUIT");
+            draw_ps5_focus_frame(&mut verts, screen_w, screen_h, dx + 18.0, ry, dw - 36.0, 46.0, is_sel);
             if is_sel {
                 let hi_bg = if is_quit { [0.85, 0.22, 0.28, 0.95] } else { [0.95, 0.98, 1.0, 1.0] };
                 push_rect(&mut verts, screen_w, screen_h, dx + 18.0, ry, dw - 36.0, 46.0, hi_bg);
@@ -409,6 +402,7 @@ pub fn build_launcher_ui_vertices(
             let ry = 162.0 + (i as f32) * 64.0;
             let rw = 600.0;
             let is_sel = i == calib_idx;
+            draw_ps5_focus_frame(&mut verts, screen_w, screen_h, rx, ry, rw, 52.0, is_sel);
             push_rect(&mut verts, screen_w, screen_h, rx, ry, rw, 52.0, if is_sel { [0.95, 0.98, 1.0, 1.0] } else { [0.08, 0.15, 0.30, 0.90] });
             let fg = if is_sel { [0.03, 0.07, 0.18, 1.0] } else { [0.95, 0.98, 1.0, 1.0] };
             let vfg = if is_sel { [0.08, 0.38, 0.78, 1.0] } else { [0.40, 0.88, 1.0, 1.0] };
@@ -569,6 +563,24 @@ fn draw_hd_tile_artwork(
     };
     push_rect(verts, sw, sh, x, y + size - 30.0, size, 30.0, [0.02, 0.04, 0.10, 0.82]);
     draw_ps5_text(verts, sw, sh, x + 12.0, y + size - 21.0, 1.35, badge, [0.95, 0.98, 1.0, 1.0]);
+}
+
+fn draw_ps5_focus_frame(
+    verts: &mut Vec<f32>,
+    sw: f32,
+    sh: f32,
+    x: f32,
+    y: f32,
+    w: f32,
+    h: f32,
+    focused: bool,
+) {
+    if focused {
+        push_rect(verts, sw, sh, x - 7.0, y - 7.0, w + 14.0, h + 14.0, [0.22, 0.68, 1.0, 0.50]);
+        push_rect(verts, sw, sh, x - 3.5, y - 3.5, w + 7.0, h + 7.0, [0.96, 0.98, 1.0, 1.0]);
+    } else {
+        push_rect(verts, sw, sh, x - 2.0, y - 2.0, w + 4.0, h + 4.0, [0.22, 0.34, 0.54, 0.72]);
+    }
 }
 
 fn push_rect(

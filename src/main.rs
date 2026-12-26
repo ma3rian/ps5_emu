@@ -219,6 +219,7 @@ fn run_graphical_title_picker(
     let mut scroll_pos: f32 = 0.0;
     let mut edge_vel: f32 = 0.0;
     let mut menu_open = false;
+    let mut menu_focused = false;
     let mut menu_idx: usize = 0;
     let mut keymap_idx: usize = 0;
     let mut audio_enabled = true;
@@ -482,7 +483,8 @@ fn run_graphical_title_picker(
                     button: Button::DPadDown,
                     ..
                 } => {
-                    focus_dots = true;
+                    if menu_focused { menu_focused = false; } else { menu_focused = false;
+                        focus_dots = true; }
                 }
                 Event::KeyDown {
                     keycode: Some(Keycode::Up | Keycode::W),
@@ -492,7 +494,8 @@ fn run_graphical_title_picker(
                     button: Button::DPadUp,
                     ..
                 } => {
-                    focus_dots = false;
+                    if menu_focused { menu_open = true; continue; }
+                    if focus_dots { focus_dots = false; } else { menu_focused = true; }
                 }
                 Event::KeyDown {
                     keycode: Some(Keycode::Left | Keycode::A),
@@ -502,6 +505,7 @@ fn run_graphical_title_picker(
                     button: Button::DPadLeft,
                     ..
                 } => {
+                    menu_focused = false;
                     selected = if selected == 0 { paths.len() - 1 } else { selected - 1 };
                     let max_s = ((paths.len().saturating_sub(5)) as f32 * 184.0).max(0.0); scroll_pos = ((selected.saturating_sub(1)) as f32 * 184.0).clamp(0.0, max_s);
                 }
@@ -513,6 +517,7 @@ fn run_graphical_title_picker(
                     button: Button::DPadRight,
                     ..
                 } => {
+                    menu_focused = false;
                     selected = (selected + 1) % paths.len();
                     let max_s = ((paths.len().saturating_sub(5)) as f32 * 184.0).max(0.0); scroll_pos = ((selected.saturating_sub(1)) as f32 * 184.0).clamp(0.0, max_s);
                 }
@@ -543,6 +548,7 @@ fn run_graphical_title_picker(
                         editing_profile = Some(cur);
                         continue;
                     }
+                    if menu_focused { menu_open = true; continue; }
                     if focus_dots {
                         focus_dots = false;
                         if paths.get(selected).map(|s| s == "--profile").unwrap_or(false) {
@@ -555,6 +561,7 @@ fn run_graphical_title_picker(
                         }
                         continue;
                     }
+                    if menu_focused { menu_open = true; continue; }
                     if focus_dots {
                         focus_dots = false;
                         if paths.get(selected).map(|s| s == "--profile").unwrap_or(false) {
@@ -584,6 +591,7 @@ fn run_graphical_title_picker(
                         editing_profile = Some(cur);
                         continue;
                     }
+                    if menu_focused { menu_open = true; continue; }
                     if focus_dots {
                         focus_dots = false;
                         if paths.get(selected).map(|s| s == "--profile").unwrap_or(false) {
@@ -630,6 +638,7 @@ fn run_graphical_title_picker(
                         editing_profile = Some(cur);
                         continue;
                     }
+                    if menu_focused { menu_open = true; continue; }
                     if focus_dots {
                         focus_dots = false;
                         if paths.get(selected).map(|s| s == "--profile").unwrap_or(false) {
@@ -694,18 +703,20 @@ fn run_graphical_title_picker(
                     let is_save_mgr = items.get(selected).map(|(t, _)| t.contains("SAVEDATA")).unwrap_or(false);
                     let btn_w = if is_save_mgr { 230.0 } else { 190.0 };
 
-                    if my >= btn_y && my <= btn_y + 46.0 && mx >= 68.0 && mx <= 68.0 + btn_w {
+                    if mx >= 1148.0 && mx <= 1240.0 && my >= 26.0 && my <= 60.0 { menu_focused = true; edge_vel = 0.0; } else if my >= btn_y && my <= btn_y + 46.0 && mx >= 68.0 && mx <= 68.0 + btn_w {
                         focus_dots = false;
                     } else if my >= btn_y && my <= btn_y + 46.0 && mx >= 68.0 + btn_w + 18.0 && mx <= 68.0 + btn_w + 72.0 {
                         focus_dots = true;
                     } else if mx >= 960.0 && mx <= 1236.0 && my >= 104.0 && my <= 204.0 {
                         edge_vel = 0.0;
+                        menu_focused = false;
                         if let Some(p_idx) = paths.iter().position(|p| p == "--profile") {
                             selected = p_idx;
                             focus_dots = false;
                         }
                     } else if mx >= 960.0 && mx <= 1236.0 && my >= 220.0 && my <= 320.0 {
                         edge_vel = 0.0;
+                        menu_focused = false;
                         if let Some(s_idx) = paths.iter().position(|p| p == "--clear-saves") {
                             selected = s_idx;
                             focus_dots = false;
@@ -726,6 +737,7 @@ fn run_graphical_title_picker(
                                 let size = if is_sel { 216.0 } else { 152.0 };
                                 let ty = if is_sel { 104.0 } else { 122.0 };
                                 if mx >= cur_x && mx <= cur_x + size && my >= ty && my <= ty + size {
+                                    menu_focused = false;
                                     if idx != selected {
                                         selected = idx;
                                         focus_dots = false;
@@ -793,7 +805,8 @@ fn run_graphical_title_picker(
                             return Some(chosen);
                         }
                     } else if y >= btn_y && y <= btn_y + 52.0 && x >= 65.0 && x <= 68.0 + btn_w {
-                        if focus_dots {
+                        if menu_focused { menu_open = true; continue; }
+                    if focus_dots {
                         focus_dots = false;
                         if paths.get(selected).map(|s| s == "--profile").unwrap_or(false) {
                             items[selected].0 = "TYPE NAME: _".to_string();
@@ -906,7 +919,7 @@ fn run_graphical_title_picker(
                 let _ = gp.set_led(r, g, b);
             }
         }
-        hle::video_out::render_launcher_frame(&items, selected, scroll_pos, focus_dots, menu_open, menu_idx, &menu_items, calib_open, calib_idx);
+        hle::video_out::render_launcher_frame(&items, selected, scroll_pos, focus_dots, menu_open, menu_focused, menu_idx, &menu_items, calib_open, calib_idx);
         frames_shown = frames_shown.saturating_add(1);
         if !gpu::hud::is_vsync_enabled() {
             thread::sleep(Duration::from_millis(2));
