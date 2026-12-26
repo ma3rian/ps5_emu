@@ -220,10 +220,7 @@ fn run_graphical_title_picker(
                     keycode: Some(Keycode::Escape),
                     ..
                 }
-                | Event::KeyDown {
-                    scancode: Some(sdl3::keyboard::Scancode::Escape),
-                    ..
-                }
+
                 | Event::GamepadButtonDown {
                     button: Button::Guide,
                     ..

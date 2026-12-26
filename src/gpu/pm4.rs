@@ -359,6 +359,7 @@ pub fn process_pm4_command_buffer(dcb_ptr: *const u32, size_bytes: u32) {
                         addr: st.tex_addr,
                         width: st.tex_width,
                         height: st.tex_height,
+                        format: st.tex_format,
                     };
                     let rtt = RenderTargetConfig {
                         rtt_addr: st.rtt_addr,
