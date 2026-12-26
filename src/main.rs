@@ -618,15 +618,7 @@ fn run_graphical_title_picker(
                             keymap_idx = 0;
                             keymap_waiting = false;
                         }
-                        2 => {
-                            let next = !gpu::hud::is_vsync_enabled();
-                            gpu::hud::set_vsync_flag(next);
-                            gpu::hud::notify_save_activity(if next { "V-SYNC: ON" } else { "V-SYNC: OFF" });
-                        }
-                        3 => { gpu::hud::toggle_hud(); gpu::hud::notify_save_activity("TOGGLED HUD"); }
-                        4 => { is_fullscreen = !is_fullscreen; let _ = window.set_fullscreen(is_fullscreen); }
-                        5 => { audio_enabled = !audio_enabled; gpu::hud::notify_save_activity(if audio_enabled { "AUDIO: ON" } else { "AUDIO: MUTED" }); }
-                        2 => return None,
+                        2 => unsafe { libc::_exit(0); },
                         _ => {}
                     }
                 }
