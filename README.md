@@ -30,3 +30,30 @@ A high-performance PlayStation 5 (Prospero) user-mode emulator and Vulkan 1.4 / 
 
 ## Building & Running
 
+### Prerequisites
+- **OS:** Linux x86_64 (with `seccomp` support)
+- **GPU:** Vulkan 1.3 / 1.4 compatible discrete GPU with Dynamic Rendering support
+- **Build Tools:** Rust (`cargo` / `rustc`), SDL3 development libraries, and Clang/LLD (optional, for compiling PS5 `.c` homebrew)
+
+### Clone, Build & Launch
+```bash
+git clone https://github.com
+cd ps5_emu
+mkdir -p games game_data save_data screenshots
+cargo build --release
+cargo run --release
+```
+
+### Running PS5 Binaries
+- **System Launcher:** Place unencrypted `.elf`, `.self`, or `.pkg` files in `./games/` and run `cargo run --release` to pick a title with keyboard, mouse, or a DualSense controller.
+- **Direct Boot:** Pass a binary path directly on the command line:
+  ```bash
+  cargo run --release ./games/ps5_breakout.elf
+  ```
+- **Return to Launcher:** Press `Esc` or the DualSense PS button while in-game.
+
+### Compiling Included Homebrew Tests
+```bash
+clang -c -target x86_64-sie-ps5 -fPIC -fno-stack-protector -O2 ps5_breakout.c -o ps5_breakout.o
+ld.lld -m elf_x86_64 -pie --unresolved-symbols=ignore-all ps5_breakout.o -L\$HOME/ps5-sdk/target/lib -lkernel -lSceVideoOut -lScePad -lSceAudioOut -o ./games/ps5_breakout.elf
+```
