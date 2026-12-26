@@ -195,9 +195,15 @@ fn build_launcher_entries(search_dir: Option<&Path>) -> (Vec<(String, String)>, 
 
     items.push((
         format!("LOCAL PROFILE: {}", hle::net::current_profile_label()),
-        "[ENTER] SWITCH  [E] RENAME".to_string(),
+        "[ENTER] SWITCH USER".to_string(),
     ));
     paths.push("--profile".to_string());
+
+    items.push((
+        format!("RENAME PROFILE ({})", hle::net::current_profile_name()),
+        "[ENTER / E] TYPE NEW NAME".to_string(),
+    ));
+    paths.push("--rename-profile".to_string());
 
     items.push((
         format!("SAVEDATA MANAGER ({} FILES, {} KB) - SELECT TO CLEAR", save_count, save_bytes / 1024),
@@ -226,15 +232,27 @@ fn run_graphical_title_picker(
                     Event::Quit { .. } => unsafe { libc::_exit(0); },
                     Event::KeyDown { keycode: Some(Keycode::Escape), .. } => {
                         editing_profile = None;
-                        items[selected].0 = format!("LOCAL PROFILE: {}", hle::net::current_profile_label());
-                        items[selected].1 = "[ENTER] SWITCH  [E] RENAME".to_string();
+                        for i in 0..paths.len() {
+                            if paths[i] == "--profile" {
+                                items[i].0 = format!("LOCAL PROFILE: {}", hle::net::current_profile_label());
+                            } else if paths[i] == "--rename-profile" {
+                                items[i].0 = format!("RENAME PROFILE ({})", hle::net::current_profile_name());
+                                items[i].1 = "[ENTER / E] TYPE NEW NAME".to_string();
+                            }
+                        }
                     }
                     Event::KeyDown { keycode: Some(Keycode::Return), repeat: false, .. } => {
                         let final_name = buf.clone();
                         editing_profile = None;
                         hle::net::set_current_profile_name(&final_name);
-                        items[selected].0 = format!("LOCAL PROFILE: {}", hle::net::current_profile_label());
-                        items[selected].1 = "[ENTER] SWITCH  [E] RENAME".to_string();
+                        for i in 0..paths.len() {
+                            if paths[i] == "--profile" {
+                                items[i].0 = format!("LOCAL PROFILE: {}", hle::net::current_profile_label());
+                            } else if paths[i] == "--rename-profile" {
+                                items[i].0 = format!("RENAME PROFILE ({})", hle::net::current_profile_name());
+                                items[i].1 = "[ENTER / E] TYPE NEW NAME".to_string();
+                            }
+                        }
                         gpu::hud::notify_save_activity(&format!("SAVED: {}", hle::net::current_profile_name()));
                     }
                     Event::KeyDown { keycode: Some(Keycode::Backspace), .. } => {
@@ -336,10 +354,24 @@ fn run_graphical_title_picker(
                     button: Button::South,
                     ..
                 } => {
+                    if paths[selected] == "--rename-profile" {
+                        let cur = hle::net::current_profile_name();
+                        items[selected].0 = format!("TYPE NAME: {}_", cur);
+                        items[selected].1 = "[ENTER] SAVE   [ESC] CANCEL".to_string();
+                        editing_profile = Some(cur);
+                        continue;
+                    }
                     if paths[selected] == "--profile" {
                         hle::net::cycle_local_profile();
                         items[selected].0 = format!("LOCAL PROFILE: {}", hle::net::current_profile_label());
                         gpu::hud::notify_save_activity(&hle::net::current_profile_label());
+                        continue;
+                    }
+                    if paths[selected] == "--rename-profile" {
+                        let cur = hle::net::current_profile_name();
+                        items[selected].0 = format!("TYPE NAME: {}_", cur);
+                        items[selected].1 = "[ENTER] SAVE   [ESC] CANCEL".to_string();
+                        editing_profile = Some(cur);
                         continue;
                     }
                     if paths[selected] == "--profile" {
@@ -365,6 +397,13 @@ fn run_graphical_title_picker(
                     repeat: false,
                     ..
                 } if !keymod.intersects(Mod::LALTMOD | Mod::RALTMOD) && frames_shown > 10 => {
+                    if paths[selected] == "--rename-profile" {
+                        let cur = hle::net::current_profile_name();
+                        items[selected].0 = format!("TYPE NAME: {}_", cur);
+                        items[selected].1 = "[ENTER] SAVE   [ESC] CANCEL".to_string();
+                        editing_profile = Some(cur);
+                        continue;
+                    }
                     if paths[selected] == "--profile" {
                         hle::net::cycle_local_profile();
                         items[selected].0 = format!("LOCAL PROFILE: {}", hle::net::current_profile_label());
