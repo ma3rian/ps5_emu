@@ -165,8 +165,10 @@ pub fn build_launcher_ui_vertices(
     let secs = (t as u64) % 86400;
     let hh = (secs / 3600) % 24;
     let mm = (secs / 60) % 60;
-    let clock_str = format!("{:02}:{:02}  RTX 4080S", hh, mm);
-    draw_ps5_text(&mut verts, screen_w, screen_h, screen_w - 250.0, 36.0, 1.65, &clock_str, [0.88, 0.93, 1.0, 1.0]);
+    let user_name = crate::hle::net::current_profile_name();
+    let clock_str = format!("{}  |  {:02}:{:02}", user_name, hh, mm);
+    let clock_x = (screen_w - (clock_str.len() as f32) * 14.0 - 48.0).max(580.0);
+    draw_ps5_text(&mut verts, screen_w, screen_h, clock_x, 36.0, 1.65, &clock_str, [0.88, 0.93, 1.0, 1.0]);
 
     let base_x = 64.0;
     let base_y = 104.0;
@@ -323,8 +325,9 @@ fn draw_hd_tile_artwork(
         }
     }
 
-    let badge = if title.contains("PROFILE") {
-        "PROFILE"
+    let active_user = crate::hle::net::current_profile_name();
+    let badge = if title.contains("PROFILE") || title.contains("TYPE NAME") {
+        active_user.as_str()
     } else if title.contains("BREAKOUT") {
         "BREAKOUT"
     } else if title.contains("SAVEDATA") {
