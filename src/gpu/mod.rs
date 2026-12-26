@@ -4,7 +4,7 @@ pub mod shader_recompiler;
 pub mod texture;
 
 use ash::{khr, vk, Device, Entry, Instance};
-use pm4::{BoundTexture, IndexedDraw};
+use pm4::{BoundTexture, IndexedDraw, RenderTargetConfig};
 use raw_window_handle::{HasDisplayHandle, HasWindowHandle};
 use sdl3::video::Window;
 use shader_recompiler::{compile_rdna2_to_spirv, ShaderStage};
@@ -397,7 +397,6 @@ impl VulkanPresenter {
         ];
         self.draw_ui_quads_internal(&vs_spv, &ps_spv, vcount, verts.as_ptr(), &identity);
     }
-
     pub fn dispatch_compute_spirv(
         &self,
         cs_spirv: &[u32],
@@ -793,6 +792,7 @@ impl VulkanPresenter {
             })
         }
     }
+
     fn draw_ui_quads_internal(
         &self,
         vs_spirv: &[u32],
@@ -1169,6 +1169,7 @@ impl VulkanPresenter {
         texture: BoundTexture,
         indexed: Option<IndexedDraw>,
         alpha_blend: bool,
+        rtt: RenderTargetConfig,
     ) {
         let mut h1 = DefaultHasher::new();
         vs_spirv.hash(&mut h1);
@@ -1346,6 +1347,16 @@ impl VulkanPresenter {
             let dst_view = sc.image_views[img_idx as usize];
             let extent = sc.extent;
 
+            let is_rtt = rtt.rtt_addr != 0 && rtt.rtt_width > 0 && rtt.rtt_height > 0;
+            let render_extent = if is_rtt {
+                vk::Extent2D {
+                    width: rtt.rtt_width.min(extent.width),
+                    height: rtt.rtt_height.min(extent.height),
+                }
+            } else {
+                extent
+            };
+
             let cmd = self.command_buffer;
             let _ = self.device.reset_command_buffer(cmd, vk::CommandBufferResetFlags::empty());
             let _ = self.device.begin_command_buffer(
@@ -1414,7 +1425,7 @@ impl VulkanPresenter {
 
             let render_area = vk::Rect2D {
                 offset: vk::Offset2D { x: 0, y: 0 },
-                extent,
+                extent: render_extent,
             };
             let begin_rendering = vk::RenderingInfo::default()
                 .render_area(render_area)
@@ -1427,14 +1438,14 @@ impl VulkanPresenter {
             let viewports = [vk::Viewport {
                 x: 0.0,
                 y: 0.0,
-                width: extent.width as f32,
-                height: extent.height as f32,
+                width: render_extent.width as f32,
+                height: render_extent.height as f32,
                 min_depth: 0.0,
                 max_depth: 1.0,
             }];
             let scissors = [vk::Rect2D {
                 offset: vk::Offset2D { x: 0, y: 0 },
-                extent,
+                extent: render_extent,
             }];
             self.device.cmd_set_viewport(cmd, 0, &viewports);
             self.device.cmd_set_scissor(cmd, 0, &scissors);
@@ -1462,58 +1473,126 @@ impl VulkanPresenter {
                 self.device.cmd_draw(cmd, vertex_count, 1, 0, 0);
             }
 
-            let cached_count = self.pipeline_cache.lock().map(|c| c.len()).unwrap_or(1);
-            let hud_verts = hud::record_draw_and_build_vertices(
-                extent.width as f32,
-                extent.height as f32,
-                cached_count,
-            );
-            let hud_vert_count = (hud_verts.len() / 8) as u32;
-            if hud_vert_count > 0 {
-                let hud_offset = ib_offset + ib_bytes + 256;
-                let hud_bytes = hud_verts.len() * 4;
-                ptr::copy_nonoverlapping(
-                    hud_verts.as_ptr() as *const u8,
-                    self.staging_mapped.add(hud_offset as usize),
-                    hud_bytes,
+            if !is_rtt {
+                let cached_count = self.pipeline_cache.lock().map(|c| c.len()).unwrap_or(1);
+                let hud_verts = hud::record_draw_and_build_vertices(
+                    extent.width as f32,
+                    extent.height as f32,
+                    cached_count,
                 );
-                let identity: [f32; 16] = [
-                    1.0, 0.0, 0.0, 0.0,
-                    0.0, 1.0, 0.0, 0.0,
-                    0.0, 0.0, 1.0, 0.0,
-                    0.0, 0.0, 0.0, 1.0,
-                ];
-                let id_bytes = std::slice::from_raw_parts(identity.as_ptr() as *const u8, 64);
-                self.device.cmd_push_constants(cmd, pipeline_layout, vk::ShaderStageFlags::VERTEX, 0, id_bytes);
-                self.device.cmd_bind_vertex_buffers(cmd, 0, &[self.staging_buffer], &[hud_offset]);
-                self.device.cmd_draw(cmd, hud_vert_count, 1, 0, 0);
+                let hud_vert_count = (hud_verts.len() / 8) as u32;
+                if hud_vert_count > 0 {
+                    let hud_offset = ib_offset + ib_bytes + 256;
+                    let hud_bytes = hud_verts.len() * 4;
+                    ptr::copy_nonoverlapping(
+                        hud_verts.as_ptr() as *const u8,
+                        self.staging_mapped.add(hud_offset as usize),
+                        hud_bytes,
+                    );
+                    let identity: [f32; 16] = [
+                        1.0, 0.0, 0.0, 0.0,
+                        0.0, 1.0, 0.0, 0.0,
+                        0.0, 0.0, 1.0, 0.0,
+                        0.0, 0.0, 0.0, 1.0,
+                    ];
+                    let id_bytes = std::slice::from_raw_parts(identity.as_ptr() as *const u8, 64);
+                    self.device.cmd_push_constants(cmd, pipeline_layout, vk::ShaderStageFlags::VERTEX, 0, id_bytes);
+                    self.device.cmd_bind_vertex_buffers(cmd, 0, &[self.staging_buffer], &[hud_offset]);
+                    self.device.cmd_draw(cmd, hud_vert_count, 1, 0, 0);
+                }
             }
 
             self.device.cmd_end_rendering(cmd);
+            if is_rtt {
+                let to_src = vk::ImageMemoryBarrier::default()
+                    .old_layout(vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL)
+                    .new_layout(vk::ImageLayout::TRANSFER_SRC_OPTIMAL)
+                    .src_access_mask(vk::AccessFlags::COLOR_ATTACHMENT_WRITE)
+                    .dst_access_mask(vk::AccessFlags::TRANSFER_READ)
+                    .image(dst_image)
+                    .subresource_range(vk::ImageSubresourceRange {
+                        aspect_mask: vk::ImageAspectFlags::COLOR,
+                        base_mip_level: 0,
+                        level_count: 1,
+                        base_array_layer: 0,
+                        layer_count: 1,
+                    });
+                self.device.cmd_pipeline_barrier(
+                    cmd,
+                    vk::PipelineStageFlags::COLOR_ATTACHMENT_OUTPUT,
+                    vk::PipelineStageFlags::TRANSFER,
+                    vk::DependencyFlags::empty(),
+                    &[],
+                    &[],
+                    &[to_src],
+                );
+                let copy_region = vk::BufferImageCopy::default()
+                    .buffer_offset(0)
+                    .image_subresource(vk::ImageSubresourceLayers {
+                        aspect_mask: vk::ImageAspectFlags::COLOR,
+                        mip_level: 0,
+                        base_array_layer: 0,
+                        layer_count: 1,
+                    })
+                    .image_extent(vk::Extent3D {
+                        width: render_extent.width,
+                        height: render_extent.height,
+                        depth: 1,
+                    });
+                self.device.cmd_copy_image_to_buffer(
+                    cmd,
+                    dst_image,
+                    vk::ImageLayout::TRANSFER_SRC_OPTIMAL,
+                    self.staging_buffer,
+                    &[copy_region],
+                );
+                let to_present = vk::ImageMemoryBarrier::default()
+                    .old_layout(vk::ImageLayout::TRANSFER_SRC_OPTIMAL)
+                    .new_layout(vk::ImageLayout::PRESENT_SRC_KHR)
+                    .src_access_mask(vk::AccessFlags::TRANSFER_READ)
+                    .dst_access_mask(vk::AccessFlags::empty())
+                    .image(dst_image)
+                    .subresource_range(vk::ImageSubresourceRange {
+                        aspect_mask: vk::ImageAspectFlags::COLOR,
+                        base_mip_level: 0,
+                        level_count: 1,
+                        base_array_layer: 0,
+                        layer_count: 1,
+                    });
+                self.device.cmd_pipeline_barrier(
+                    cmd,
+                    vk::PipelineStageFlags::TRANSFER,
+                    vk::PipelineStageFlags::BOTTOM_OF_PIPE,
+                    vk::DependencyFlags::empty(),
+                    &[],
+                    &[],
+                    &[to_present],
+                );
+            } else {
+                let barrier_to_present = vk::ImageMemoryBarrier::default()
+                    .old_layout(vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL)
+                    .new_layout(vk::ImageLayout::PRESENT_SRC_KHR)
+                    .src_access_mask(vk::AccessFlags::COLOR_ATTACHMENT_WRITE)
+                    .dst_access_mask(vk::AccessFlags::empty())
+                    .image(dst_image)
+                    .subresource_range(vk::ImageSubresourceRange {
+                        aspect_mask: vk::ImageAspectFlags::COLOR,
+                        base_mip_level: 0,
+                        level_count: 1,
+                        base_array_layer: 0,
+                        layer_count: 1,
+                    });
 
-            let barrier_to_present = vk::ImageMemoryBarrier::default()
-                .old_layout(vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL)
-                .new_layout(vk::ImageLayout::PRESENT_SRC_KHR)
-                .src_access_mask(vk::AccessFlags::COLOR_ATTACHMENT_WRITE)
-                .dst_access_mask(vk::AccessFlags::empty())
-                .image(dst_image)
-                .subresource_range(vk::ImageSubresourceRange {
-                    aspect_mask: vk::ImageAspectFlags::COLOR,
-                    base_mip_level: 0,
-                    level_count: 1,
-                    base_array_layer: 0,
-                    layer_count: 1,
-                });
-
-            self.device.cmd_pipeline_barrier(
-                cmd,
-                vk::PipelineStageFlags::COLOR_ATTACHMENT_OUTPUT,
-                vk::PipelineStageFlags::BOTTOM_OF_PIPE,
-                vk::DependencyFlags::empty(),
-                &[],
-                &[],
-                &[barrier_to_present],
-            );
+                self.device.cmd_pipeline_barrier(
+                    cmd,
+                    vk::PipelineStageFlags::COLOR_ATTACHMENT_OUTPUT,
+                    vk::PipelineStageFlags::BOTTOM_OF_PIPE,
+                    vk::DependencyFlags::empty(),
+                    &[],
+                    &[],
+                    &[barrier_to_present],
+                );
+            }
 
             let _ = self.device.end_command_buffer(cmd);
 
@@ -1529,6 +1608,14 @@ impl VulkanPresenter {
                 .signal_semaphores(&signal_sems);
 
             let _ = self.device.queue_submit(self.graphics_queue, &[submit], self.in_flight_fence);
+
+            if is_rtt {
+                let _ = self.device.queue_wait_idle(self.graphics_queue);
+                let rtt_bytes = (render_extent.width * render_extent.height * 4) as usize;
+                ptr::copy_nonoverlapping(self.staging_mapped, rtt.rtt_addr as *mut u8, rtt_bytes);
+                let mut tex_slot = self.active_texture.lock().unwrap();
+                *tex_slot = None;
+            }
 
             let swapchains = [sc.swapchain];
             let indices = [img_idx];

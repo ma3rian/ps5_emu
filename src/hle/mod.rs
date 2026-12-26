@@ -3,7 +3,9 @@ pub mod fios2;
 pub mod gnm_driver;
 pub mod libc_internal;
 pub mod libkernel;
+pub mod net;
 pub mod pad;
+pub mod save_data;
 pub mod system_service;
 pub mod video_out;
 
@@ -194,6 +196,8 @@ impl NidRegistry {
         pad::register_by_name(&mut name_to_fn);
         gnm_driver::register_by_name(&mut name_to_fn);
         system_service::register_by_name(&mut name_to_fn);
+        net::register_by_name(&mut name_to_fn);
+        save_data::register_by_name(&mut name_to_fn);
 
         Self { nid_to_name, name_to_fn }
     }

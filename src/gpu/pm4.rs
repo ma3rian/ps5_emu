@@ -30,6 +30,13 @@ pub struct IndexedDraw {
     pub index_is_u32: bool,
 }
 
+#[derive(Clone, Copy)]
+pub struct RenderTargetConfig {
+    pub rtt_addr: usize,
+    pub rtt_width: u32,
+    pub rtt_height: u32,
+}
+
 struct GpuRegisterState {
     ps_addr: usize,
     vs_addr: usize,
@@ -42,6 +49,9 @@ struct GpuRegisterState {
     tex_addr: usize,
     tex_width: u32,
     tex_height: u32,
+    rtt_addr: usize,
+    rtt_width: u32,
+    rtt_height: u32,
     alpha_blend: bool,
     index_is_u32: bool,
     mvp: [f32; 16],
@@ -59,6 +69,9 @@ static GPU_STATE: Mutex<GpuRegisterState> = Mutex::new(GpuRegisterState {
     tex_addr: 0,
     tex_width: 0,
     tex_height: 0,
+    rtt_addr: 0,
+    rtt_width: 0,
+    rtt_height: 0,
     alpha_blend: false,
     index_is_u32: false,
     mvp: [
@@ -109,9 +122,21 @@ pub fn process_pm4_command_buffer(dcb_ptr: *const u32, size_bytes: u32) {
             IT_SET_CONTEXT_REG => {
                 if payload.len() >= 2 {
                     let reg_offset = payload[0] & 0xFFFF;
-                    if reg_offset == 0x1E0 {
-                        if let Ok(mut st) = GPU_STATE.lock() {
-                            st.alpha_blend = (payload[1] & 0x1) != 0;
+                    if let Ok(mut st) = GPU_STATE.lock() {
+                        match reg_offset {
+                            0x1E0 => st.alpha_blend = (payload[1] & 0x1) != 0,
+                            0x318 => {
+                                if payload.len() >= 4 {
+                                    st.rtt_addr = ((payload[2] as usize) << 32) | (payload[1] as usize);
+                                    st.rtt_width = if st.rtt_addr != 0 { (payload[3] & 0x3FFF) + 1 } else { 0 };
+                                    st.rtt_height = if st.rtt_addr != 0 { ((payload[3] >> 14) & 0x3FFF) + 1 } else { 0 };
+                                } else {
+                                    st.rtt_addr = 0;
+                                    st.rtt_width = 0;
+                                    st.rtt_height = 0;
+                                }
+                            }
+                            _ => {}
                         }
                     }
                 }
@@ -225,6 +250,11 @@ pub fn process_pm4_command_buffer(dcb_ptr: *const u32, size_bytes: u32) {
                             width: st.tex_width,
                             height: st.tex_height,
                         };
+                        let rtt = RenderTargetConfig {
+                            rtt_addr: st.rtt_addr,
+                            rtt_width: st.rtt_width,
+                            rtt_height: st.rtt_height,
+                        };
                         video_out::submit_3d_draw(
                             &vs_spv,
                             &ps_spv,
@@ -234,6 +264,7 @@ pub fn process_pm4_command_buffer(dcb_ptr: *const u32, size_bytes: u32) {
                             tex,
                             None,
                             st.alpha_blend,
+                            rtt,
                         );
                     }
                 }
@@ -256,6 +287,11 @@ pub fn process_pm4_command_buffer(dcb_ptr: *const u32, size_bytes: u32) {
                             index_addr: st.ib_addr,
                             index_is_u32: st.index_is_u32,
                         });
+                        let rtt = RenderTargetConfig {
+                            rtt_addr: st.rtt_addr,
+                            rtt_width: st.rtt_width,
+                            rtt_height: st.rtt_height,
+                        };
                         video_out::submit_3d_draw(
                             &vs_spv,
                             &ps_spv,
@@ -265,6 +301,7 @@ pub fn process_pm4_command_buffer(dcb_ptr: *const u32, size_bytes: u32) {
                             tex,
                             indexed,
                             st.alpha_blend,
+                            rtt,
                         );
                     }
                 }
@@ -286,6 +323,11 @@ pub fn process_pm4_command_buffer(dcb_ptr: *const u32, size_bytes: u32) {
                             index_addr,
                             index_is_u32: st.index_is_u32,
                         });
+                        let rtt = RenderTargetConfig {
+                            rtt_addr: st.rtt_addr,
+                            rtt_width: st.rtt_width,
+                            rtt_height: st.rtt_height,
+                        };
                         video_out::submit_3d_draw(
                             &vs_spv,
                             &ps_spv,
@@ -295,6 +337,7 @@ pub fn process_pm4_command_buffer(dcb_ptr: *const u32, size_bytes: u32) {
                             tex,
                             indexed,
                             st.alpha_blend,
+                            rtt,
                         );
                     }
                 }
@@ -309,6 +352,11 @@ pub fn process_pm4_command_buffer(dcb_ptr: *const u32, size_bytes: u32) {
                         width: st.tex_width,
                         height: st.tex_height,
                     };
+                    let rtt = RenderTargetConfig {
+                        rtt_addr: st.rtt_addr,
+                        rtt_width: st.rtt_width,
+                        rtt_height: st.rtt_height,
+                    };
                     video_out::submit_3d_draw(
                         &vs_spv,
                         &ps_spv,
@@ -318,6 +366,7 @@ pub fn process_pm4_command_buffer(dcb_ptr: *const u32, size_bytes: u32) {
                         tex,
                         None,
                         st.alpha_blend,
+                        rtt,
                     );
                 }
             }
@@ -327,3 +376,4 @@ pub fn process_pm4_command_buffer(dcb_ptr: *const u32, size_bytes: u32) {
         idx = next_idx;
     }
 }
+

@@ -97,6 +97,20 @@ extern "C" fn sigsys_handler(_sig: libc::c_int, info: *mut libc::siginfo_t, ucon
         let arg3 = gregs[libc::REG_RDX as usize] as usize;
 
         match sys_num {
+            1 => {
+                println!("[PS5 Syscall] Guest called SYS_exit({})", arg1);
+                libc::_exit(arg1 as i32);
+            }
+            4 => {
+                let written = libc::write(arg1 as i32, arg2 as *const libc::c_void, arg3);
+                if written >= 0 {
+                    gregs[libc::REG_RAX as usize] = written as i64;
+                    gregs[libc::REG_EFL as usize] &= !1;
+                } else {
+                    gregs[libc::REG_RAX as usize] = libc::EIO as i64;
+                    gregs[libc::REG_EFL as usize] |= 1;
+                }
+            }
             20 => {
                 let pid = libc::getpid() as i64;
                 gregs[libc::REG_RAX as usize] = pid;

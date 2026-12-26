@@ -1,4 +1,4 @@
-use crate::gpu::pm4::{BoundTexture, IndexedDraw};
+use crate::gpu::pm4::{BoundTexture, IndexedDraw, RenderTargetConfig};
 use crate::gpu::VulkanPresenter;
 use crate::syscall::HostFsGuard;
 use std::collections::HashMap;
@@ -103,6 +103,7 @@ pub fn submit_3d_draw(
     texture: BoundTexture,
     indexed: Option<IndexedDraw>,
     alpha_blend: bool,
+    rtt: RenderTargetConfig,
 ) {
     if let Some(lock) = VIDEO_STATE.get() {
         if let Ok(state) = lock.lock() {
@@ -116,6 +117,7 @@ pub fn submit_3d_draw(
                     texture,
                     indexed,
                     alpha_blend,
+                    rtt,
                 );
             }
         }
