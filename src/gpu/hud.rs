@@ -1,10 +1,11 @@
 use crate::hle::nid_stats;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 static HUD_VISIBLE: AtomicBool = AtomicBool::new(true);
 static VSYNC_ENABLED: AtomicBool = AtomicBool::new(true);
+static TARGET_FPS_CAP: AtomicU32 = AtomicU32::new(0);
 static SAVE_ACTIVITY_UNTIL: Mutex<Option<(Instant, String)>> = Mutex::new(None);
 
 pub fn notify_save_activity(label: &str) {
@@ -28,6 +29,15 @@ pub fn set_vsync_flag(enabled: bool) {
 
 pub fn is_vsync_enabled() -> bool {
     VSYNC_ENABLED.load(Ordering::Relaxed)
+}
+
+pub fn get_fps_cap() -> u32 {
+    TARGET_FPS_CAP.load(Ordering::Relaxed)
+}
+
+pub fn set_fps_cap(val: u32) {
+    let clamped = if val == 0 { 0 } else { val.clamp(60, 999) };
+    TARGET_FPS_CAP.store(clamped, Ordering::SeqCst);
 }
 
 pub struct HudMetrics {
@@ -133,6 +143,13 @@ pub fn build_launcher_ui_vertices(
     keymap_waiting: bool,
     keymap_nordic: bool,
     keymap_binds: &[(String, String)],
+    gear_open: bool,
+    gear_focused: bool,
+    gear_idx: usize,
+    fps_typing: bool,
+    fps_buf: &str,
+    is_fullscreen: bool,
+    audio_enabled: bool,
 ) -> Vec<f32> {
     let screen_w = 1280.0f32;
     let screen_h = 720.0f32;
@@ -183,9 +200,22 @@ pub fn build_launcher_ui_vertices(
     let mm = (secs / 60) % 60;
     let user_name = crate::hle::net::current_profile_name();
     let clock_str = format!("{}  |  {:02}:{:02}", user_name, hh, mm);
-    let clock_x = (screen_w - (clock_str.len() as f32) * 14.0 - 156.0).max(560.0);
+    let clock_x = (screen_w - (clock_str.len() as f32) * 14.0 - 210.0).max(520.0);
     draw_ps5_text(&mut verts, screen_w, screen_h, clock_x, 36.0, 1.65, &clock_str, [0.88, 0.93, 1.0, 1.0]);
 
+    // Gear Settings Icon Button (x: 1094..1136, y: 26..60)
+    let gx = screen_w - 186.0;
+    let gy = 26.0;
+    let gw = 42.0;
+    let gh = 34.0;
+    let active_gear = gear_open || gear_focused;
+    draw_ps5_focus_frame(&mut verts, screen_w, screen_h, gx, gy, gw, gh, active_gear);
+    let g_bg = if active_gear { [0.96, 0.98, 1.0, 1.0] } else { [0.10, 0.19, 0.36, 0.94] };
+    let g_fg = if active_gear { [0.03, 0.07, 0.18, 1.0] } else { [0.95, 0.98, 1.0, 1.0] };
+    push_rect(&mut verts, screen_w, screen_h, gx, gy, gw, gh, g_bg);
+    draw_gear_icon(&mut verts, screen_w, screen_h, gx + gw * 0.5, gy + gh * 0.5, g_fg, g_bg);
+
+    // MENU Text Button (x: 1148..1240, y: 26..60)
     let sys_x = screen_w - 132.0;
     let sys_y = 26.0;
     let sys_w = 92.0;
@@ -195,7 +225,7 @@ pub fn build_launcher_ui_vertices(
     let sys_bg = if active_menu_btn { [0.96, 0.98, 1.0, 1.0] } else { [0.10, 0.19, 0.36, 0.94] };
     let sys_fg = if active_menu_btn { [0.03, 0.07, 0.18, 1.0] } else { [0.95, 0.98, 1.0, 1.0] };
     push_rect(&mut verts, screen_w, screen_h, sys_x, sys_y, sys_w, sys_h, sys_bg);
-    draw_key_icon(&mut verts, screen_w, screen_h, sys_x + sys_w * 0.5, sys_y + sys_h * 0.5, sys_fg);
+    draw_ps5_text(&mut verts, screen_w, screen_h, sys_x + 14.0, sys_y + 9.0, 1.55, "MENU", sys_fg);
 
     let base_x = 64.0;
     let base_y = 104.0;
@@ -207,7 +237,7 @@ pub fn build_launcher_ui_vertices(
     let game_count = items.iter().filter(|(t, _)| !t.starts_with("LOCAL PROFILE") && !t.starts_with("TYPE NAME") && !t.starts_with("SAVEDATA")).count();
     let mut cur_x = base_x - scroll_pos;
     for (idx, (title, meta)) in items.iter().take(game_count).enumerate() {
-        let is_sel = idx == selected_idx && !menu_focused;
+        let is_sel = idx == selected_idx && !menu_focused && !gear_focused;
         let size = if idx == selected_idx { sel_size } else { norm_size };
         let ty = if idx == selected_idx { base_y } else { base_y + 18.0 };
 
@@ -240,7 +270,7 @@ pub fn build_launcher_ui_vertices(
         let card_x = 960.0;
         let card_w = 276.0;
         let card_h = 100.0;
-        let is_sel = idx == selected_idx && !menu_focused;
+        let is_sel = idx == selected_idx && !menu_focused && !gear_focused;
         draw_ps5_focus_frame(&mut verts, screen_w, screen_h, card_x, card_y, card_w, card_h, is_sel);
         push_rect(&mut verts, screen_w, screen_h, card_x, card_y, card_w, card_h, [0.05, 0.10, 0.22, 0.92]);
         push_rect(&mut verts, screen_w, screen_h, card_x, card_y, 6.0, card_h, if is_prof { [0.25, 0.85, 1.0, 1.0] } else { [0.25, 0.95, 0.62, 1.0] });
@@ -266,8 +296,8 @@ pub fn build_launcher_ui_vertices(
         let is_save_mgr = sel_title.contains("SAVEDATA");
         let btn_label = if is_save_mgr { "CLEAR SAVES" } else { "PLAY" };
         let btn_w = if is_save_mgr { 230.0 } else { 190.0 };
-        let play_focused = !focus_dots && !menu_focused;
-        let dots_focused = focus_dots && !menu_focused;
+        let play_focused = !focus_dots && !menu_focused && !gear_focused;
+        let dots_focused = focus_dots && !menu_focused && !gear_focused;
         draw_ps5_focus_frame(&mut verts, screen_w, screen_h, hero_x, btn_y, btn_w, 46.0, play_focused);
         push_rect(&mut verts, screen_w, screen_h, hero_x, btn_y, btn_w, 46.0, if play_focused { [0.96, 0.98, 1.0, 1.0] } else { [0.14, 0.22, 0.36, 0.88] });
         draw_ps5_text(&mut verts, screen_w, screen_h, hero_x + 42.0, btn_y + 14.0, 2.0, btn_label, if play_focused { [0.04, 0.08, 0.18, 1.0] } else { [0.95, 0.98, 1.0, 1.0] });
@@ -290,11 +320,88 @@ pub fn build_launcher_ui_vertices(
         [0.72, 0.84, 0.98, 1.0],
     );
 
+    if gear_open {
+        let vsync_on = is_vsync_enabled();
+        let fps_cap = get_fps_cap();
+        let dx = 690.0;
+        let dy = 72.0;
+        let dw = 550.0;
+        let dh = if vsync_on { 324.0 } else { 422.0 };
+        push_rect(&mut verts, screen_w, screen_h, dx - 4.0, dy - 4.0, dw + 8.0, dh + 8.0, [0.25, 0.75, 1.0, 0.75]);
+        push_rect(&mut verts, screen_w, screen_h, dx, dy, dw, dh, [0.03, 0.07, 0.16, 0.97]);
+        draw_ps5_text(&mut verts, screen_w, screen_h, dx + 24.0, dy + 20.0, 1.85, "QUICK DISPLAY & AUDIO SETTINGS", [0.45, 0.88, 1.0, 1.0]);
+        push_rect(&mut verts, screen_w, screen_h, dx + 24.0, dy + 50.0, dw - 48.0, 2.0, [0.22, 0.42, 0.70, 0.80]);
+
+        let rows: [(&str, Option<bool>, String); 4] = [
+            ("V-SYNC", Some(vsync_on), String::new()),
+            ("TELEMETRY HUD", Some(is_hud_visible()), String::new()),
+            ("DISPLAY MODE", None, if is_fullscreen { "FULLSCREEN".to_string() } else { "WINDOWED".to_string() }),
+            ("AUDIO", Some(audio_enabled), String::new()),
+        ];
+
+        for (i, (lbl, toggle_opt, text_val)) in rows.iter().enumerate() {
+            let ry = dy + 66.0 + (i as f32) * 58.0 + if !vsync_on && i > 0 { 96.0 } else { 0.0 };
+            let is_sel = i == gear_idx && !fps_typing;
+            draw_ps5_focus_frame(&mut verts, screen_w, screen_h, dx + 18.0, ry, dw - 36.0, 46.0, is_sel);
+            push_rect(&mut verts, screen_w, screen_h, dx + 18.0, ry, dw - 36.0, 46.0, if is_sel { [0.95, 0.98, 1.0, 1.0] } else { [0.07, 0.13, 0.26, 0.88] });
+            let fg = if is_sel { [0.03, 0.07, 0.18, 1.0] } else { [0.95, 0.98, 1.0, 1.0] };
+            draw_ps5_text(&mut verts, screen_w, screen_h, dx + 32.0, ry + 14.0, 1.5, lbl, fg);
+
+            if let Some(is_on) = toggle_opt {
+                let pill_w = 88.0;
+                let pill_h = 30.0;
+                let px = dx + dw - 122.0;
+                let py = ry + 8.0;
+                let pill_col = if *is_on { [0.12, 0.78, 0.36, 1.0] } else { [0.86, 0.20, 0.24, 1.0] };
+                let pill_txt = if *is_on { "ON" } else { "OFF" };
+                push_rect(&mut verts, screen_w, screen_h, px, py, pill_w, pill_h, pill_col);
+                draw_ps5_text(&mut verts, screen_w, screen_h, px + if *is_on { 28.0 } else { 22.0 }, py + 7.0, 1.45, pill_txt, [1.0, 1.0, 1.0, 1.0]);
+            } else {
+                let vfg = if is_sel { [0.08, 0.35, 0.72, 1.0] } else { [0.45, 0.88, 1.0, 1.0] };
+                draw_ps5_text(&mut verts, screen_w, screen_h, dx + dw - 185.0, ry + 14.0, 1.45, text_val, vfg);
+            }
+
+            // Expandable FPS Limit Slider + Keyboard Input when V-SYNC is OFF
+            if i == 0 && !vsync_on {
+                let sy = ry + 54.0;
+                let sh = 84.0;
+                let sub_focus = gear_idx == 4 || fps_typing;
+                draw_ps5_focus_frame(&mut verts, screen_w, screen_h, dx + 28.0, sy, dw - 56.0, sh, sub_focus);
+                push_rect(&mut verts, screen_w, screen_h, dx + 28.0, sy, dw - 56.0, sh, [0.05, 0.10, 0.22, 0.96]);
+
+                let cap_str = if fps_typing {
+                    format!("TYPE FPS (0=UNCAP): {}_", fps_buf)
+                } else if fps_cap == 0 {
+                    "MAX FPS LIMIT: UNCAPPED (0)".to_string()
+                } else {
+                    format!("MAX FPS LIMIT: {} FPS", fps_cap)
+                };
+                draw_ps5_text(&mut verts, screen_w, screen_h, dx + 42.0, sy + 12.0, 1.35, &cap_str, [0.85, 0.94, 1.0, 1.0]);
+
+                // Slider Track (x: dx+42 .. dx+dw-58, width: 450px, maps 60..999 or 0=rightmost uncapped)
+                let tx = dx + 42.0;
+                let ty = sy + 46.0;
+                let tw = dw - 96.0;
+                push_rect(&mut verts, screen_w, screen_h, tx, ty, tw, 10.0, [0.14, 0.24, 0.42, 1.0]);
+                let ratio = if fps_cap == 0 {
+                    1.0
+                } else {
+                    ((fps_cap.clamp(60, 999) - 60) as f32 / (999.0 - 60.0)).clamp(0.0, 0.98)
+                };
+                push_rect(&mut verts, screen_w, screen_h, tx, ty, tw * ratio, 10.0, [0.25, 0.85, 1.0, 1.0]);
+                let knob_x = tx + tw * ratio - 8.0;
+                push_rect(&mut verts, screen_w, screen_h, knob_x, ty - 6.0, 16.0, 22.0, [0.96, 0.98, 1.0, 1.0]);
+                draw_ps5_text(&mut verts, screen_w, screen_h, tx, sy + 64.0, 1.15, "60 FPS", [0.62, 0.76, 0.92, 1.0]);
+                draw_ps5_text(&mut verts, screen_w, screen_h, tx + tw - 140.0, sy + 64.0, 1.15, "999 / 0=UNCAP", [0.62, 0.76, 0.92, 1.0]);
+            }
+        }
+    }
+
     if menu_open {
         let dx = 720.0;
         let dy = 72.0;
         let dw = 520.0;
-        let dh = 520.0;
+        let dh = 264.0;
         push_rect(&mut verts, screen_w, screen_h, dx - 4.0, dy - 4.0, dw + 8.0, dh + 8.0, [0.25, 0.75, 1.0, 0.75]);
         push_rect(&mut verts, screen_w, screen_h, dx, dy, dw, dh, [0.03, 0.07, 0.16, 0.97]);
         draw_ps5_text(&mut verts, screen_w, screen_h, dx + 24.0, dy + 20.0, 1.85, "PS5 SYSTEM & EMULATOR OPTIONS", [0.45, 0.88, 1.0, 1.0]);
@@ -634,12 +741,11 @@ fn draw_hd_tile_artwork(
     draw_ps5_text(verts, sw, sh, x + 12.0, y + size - 21.0, 1.35, badge, [0.95, 0.98, 1.0, 1.0]);
 }
 
-fn draw_key_icon(verts: &mut Vec<f32>, sw: f32, sh: f32, cx: f32, cy: f32, col: [f32; 4]) {
-    push_rect(verts, sw, sh, cx - 18.0, cy - 8.0, 14.0, 16.0, col);
-    push_rect(verts, sw, sh, cx - 14.0, cy - 4.0, 6.0, 8.0, [0.06, 0.12, 0.24, 1.0]);
-    push_rect(verts, sw, sh, cx - 4.0, cy - 2.0, 22.0, 4.0, col);
-    push_rect(verts, sw, sh, cx + 8.0, cy + 2.0, 4.0, 6.0, col);
-    push_rect(verts, sw, sh, cx + 14.0, cy + 2.0, 4.0, 8.0, col);
+fn draw_gear_icon(verts: &mut Vec<f32>, sw: f32, sh: f32, cx: f32, cy: f32, col: [f32; 4], hole_col: [f32; 4]) {
+    push_rect(verts, sw, sh, cx - 2.5, cy - 11.0, 5.0, 22.0, col);
+    push_rect(verts, sw, sh, cx - 11.0, cy - 2.5, 22.0, 5.0, col);
+    push_rect(verts, sw, sh, cx - 8.0, cy - 8.0, 16.0, 16.0, col);
+    push_rect(verts, sw, sh, cx - 4.0, cy - 4.0, 8.0, 8.0, hole_col);
 }
 
 fn draw_ps5_focus_frame(

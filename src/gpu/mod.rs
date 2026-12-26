@@ -383,9 +383,9 @@ impl VulkanPresenter {
         }
     }
 
-    pub fn draw_launcher_ui(&self, items: &[(String, String)], selected_idx: usize, scroll_pos: f32, focus_dots: bool, menu_open: bool, menu_focused: bool, menu_idx: usize, menu_items: &[(String, String)], calib_open: bool, calib_idx: usize, keymap_open: bool, keymap_idx: usize, keymap_waiting: bool, keymap_nordic: bool, keymap_binds: &[(String, String)]) {
+    pub fn draw_launcher_ui(&self, items: &[(String, String)], selected_idx: usize, scroll_pos: f32, focus_dots: bool, menu_open: bool, menu_focused: bool, menu_idx: usize, menu_items: &[(String, String)], calib_open: bool, calib_idx: usize, keymap_open: bool, keymap_idx: usize, keymap_waiting: bool, keymap_nordic: bool, keymap_binds: &[(String, String)], gear_open: bool, gear_focused: bool, gear_idx: usize, fps_typing: bool, fps_buf: &str, is_fullscreen: bool, audio_enabled: bool) {
         let extent = self.sc.lock().unwrap().extent;
-        let verts = hud::build_launcher_ui_vertices(extent.width as f32, extent.height as f32, items, selected_idx, scroll_pos, focus_dots, menu_open, menu_focused, menu_idx, menu_items, calib_open, calib_idx, keymap_open, keymap_idx, keymap_waiting, keymap_nordic, keymap_binds);
+        let verts = hud::build_launcher_ui_vertices(extent.width as f32, extent.height as f32, items, selected_idx, scroll_pos, focus_dots, menu_open, menu_focused, menu_idx, menu_items, calib_open, calib_idx, keymap_open, keymap_idx, keymap_waiting, keymap_nordic, keymap_binds, gear_open, gear_focused, gear_idx, fps_typing, fps_buf, is_fullscreen, audio_enabled);
         let vcount = (verts.len() / 8) as u32;
         if vcount == 0 {
             return;

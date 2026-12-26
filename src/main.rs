@@ -220,6 +220,11 @@ fn run_graphical_title_picker(
     let mut edge_vel: f32 = 0.0;
     let mut menu_open = false;
     let mut menu_focused = false;
+    let mut gear_open = false;
+    let mut gear_focused = false;
+    let mut gear_idx: usize = 0;
+    let mut fps_typing = false;
+    let mut fps_buf = String::new();
     let mut menu_idx: usize = 0;
     let mut keymap_open = false;
     let mut keymap_idx: usize = 0;
@@ -450,6 +455,119 @@ fn run_graphical_title_picker(
                 }
                 continue;
             }
+            if gear_open {
+                let vsync_on = gpu::hud::is_vsync_enabled();
+                let max_row = if vsync_on { 3 } else { 4 };
+                if fps_typing {
+                    if let Event::KeyDown { keycode: Some(kc), repeat: false, .. } = event {
+                        match kc {
+                            Keycode::Escape => { fps_typing = false; fps_buf.clear(); }
+                            Keycode::Backspace => { fps_buf.pop(); }
+                            Keycode::Return => {
+                                let val: u32 = fps_buf.parse().unwrap_or(0);
+                                gpu::hud::set_fps_cap(val);
+                                fps_typing = false;
+                                fps_buf.clear();
+                                let cap = gpu::hud::get_fps_cap();
+                                gpu::hud::notify_save_activity(if cap == 0 { "FPS LIMIT: UNCAPPED" } else { "FPS LIMIT UPDATED" });
+                            }
+                            _ => {
+                                let d = match kc {
+                                    Keycode::_0 => Some('0'), Keycode::_1 => Some('1'), Keycode::_2 => Some('2'),
+                                    Keycode::_3 => Some('3'), Keycode::_4 => Some('4'), Keycode::_5 => Some('5'),
+                                    Keycode::_6 => Some('6'), Keycode::_7 => Some('7'), Keycode::_8 => Some('8'),
+                                    Keycode::_9 => Some('9'), _ => None,
+                                };
+                                if let Some(ch) = d {
+                                    if fps_buf.len() < 3 { fps_buf.push(ch); }
+                                }
+                            }
+                        }
+                    }
+                    continue;
+                }
+                let mut act_g = false;
+                match event {
+                    Event::Quit { .. } => unsafe { libc::_exit(0); },
+                    Event::KeyDown { keycode: Some(Keycode::Escape), repeat: false, .. }
+
+                    | Event::GamepadButtonDown { button: Button::East | Button::Guide | Button::Start, .. } => { gear_open = false; }
+                    Event::KeyDown { keycode: Some(Keycode::Up | Keycode::W), .. }
+                    | Event::GamepadButtonDown { button: Button::DPadUp, .. } => {
+                        gear_idx = if gear_idx == 0 { max_row } else { gear_idx - 1 };
+                    }
+                    Event::KeyDown { keycode: Some(Keycode::Down | Keycode::S), .. }
+                    | Event::GamepadButtonDown { button: Button::DPadDown, .. } => {
+                        gear_idx = if gear_idx >= max_row { 0 } else { gear_idx + 1 };
+                    }
+                    Event::KeyDown { keycode: Some(Keycode::Left | Keycode::Right), .. } if !vsync_on && gear_idx == 4 => {
+                        let cur = gpu::hud::get_fps_cap();
+                        let is_right = matches!(event, Event::KeyDown { keycode: Some(Keycode::Right), .. });
+                        let next = if is_right {
+                            if cur == 0 || cur >= 999 { 0 } else { (cur + 15).min(999) }
+                        } else if cur == 0 { 990 } else { cur.saturating_sub(15).max(60) };
+                        gpu::hud::set_fps_cap(next);
+                    }
+                    Event::MouseMotion { x, y, mousestate, .. } => {
+                        let (win_w, win_h) = window.size();
+                        let mx = if win_w > 0 { x * 1280.0 / (win_w as f32) } else { x };
+                        let my = if win_h > 0 { y * 720.0 / (win_h as f32) } else { y };
+                        if !vsync_on && mousestate.left() && mx >= 732.0 && mx <= 1186.0 && my >= 192.0 && my <= 276.0 {
+                            gear_idx = 4;
+                            let ratio = ((mx - 732.0) / 454.0).clamp(0.0, 1.0);
+                            if ratio >= 0.98 { gpu::hud::set_fps_cap(0); } else { gpu::hud::set_fps_cap(60 + (ratio * 939.0).round() as u32); }
+                        } else if mx >= 708.0 && mx <= 1222.0 && my >= 138.0 {
+                            let off = if !vsync_on && my >= 288.0 { 96.0 } else { 0.0 };
+                            if !vsync_on && my >= 192.0 && my <= 276.0 {
+                                gear_idx = 4;
+                            } else if my >= 138.0 + off {
+                                let r = ((my - 138.0 - off) / 58.0).floor() as usize;
+                                if r < 4 { gear_idx = r; }
+                            }
+                        }
+                    }
+                    Event::MouseButtonDown { mouse_btn: MouseButton::Left, x, y, .. } => {
+                        let (win_w, win_h) = window.size();
+                        let mx = if win_w > 0 { x * 1280.0 / (win_w as f32) } else { x };
+                        let my = if win_h > 0 { y * 720.0 / (win_h as f32) } else { y };
+                        let dh = if vsync_on { 324.0 } else { 422.0 };
+                        if mx < 690.0 || mx > 1240.0 || my < 72.0 || my > 72.0 + dh {
+                            gear_open = false;
+                        } else if !vsync_on && mx >= 718.0 && mx <= 1212.0 && my >= 192.0 && my <= 276.0 {
+                            gear_idx = 4;
+                            if my <= 228.0 {
+                                fps_typing = true;
+                                fps_buf.clear();
+                            } else {
+                                let ratio = ((mx - 732.0) / 454.0).clamp(0.0, 1.0);
+                                if ratio >= 0.98 { gpu::hud::set_fps_cap(0); } else { gpu::hud::set_fps_cap(60 + (ratio * 939.0).round() as u32); }
+                            }
+                        } else if mx >= 708.0 && mx <= 1222.0 && my >= 138.0 {
+                            let off = if !vsync_on && my >= 288.0 { 96.0 } else { 0.0 };
+                            let r = ((my - 138.0 - off) / 58.0).floor() as usize;
+                            if r < 4 { gear_idx = r; act_g = true; }
+                        }
+                    }
+                    Event::KeyDown { keycode: Some(Keycode::Return | Keycode::Space), repeat: false, .. }
+                    | Event::GamepadButtonDown { button: Button::South, .. } => { act_g = true; }
+                    _ => {}
+                }
+                if act_g {
+                    match gear_idx {
+                        0 => {
+                            let next = !gpu::hud::is_vsync_enabled();
+                            gpu::hud::set_vsync_flag(next);
+                            gpu::hud::notify_save_activity(if next { "V-SYNC: ON" } else { "V-SYNC: OFF" });
+                        }
+                        1 => { gpu::hud::toggle_hud(); }
+                        2 => { is_fullscreen = !is_fullscreen; let _ = window.set_fullscreen(is_fullscreen); }
+                        3 => { audio_enabled = !audio_enabled; gpu::hud::notify_save_activity(if audio_enabled { "AUDIO: ON" } else { "AUDIO: OFF (MUTED)" }); }
+                        4 if !vsync_on => { fps_typing = true; fps_buf.clear(); }
+                        _ => {}
+                    }
+                }
+                continue;
+            }
             if menu_open {
                 let mut activate_menu = false;
                 match event {
@@ -461,30 +579,30 @@ fn run_graphical_title_picker(
                     }
                     Event::KeyDown { keycode: Some(Keycode::Up | Keycode::W), .. }
                     | Event::GamepadButtonDown { button: Button::DPadUp, .. } => {
-                        menu_idx = if menu_idx == 0 { 6 } else { menu_idx - 1 };
+                        menu_idx = if menu_idx == 0 { 2 } else { menu_idx - 1 };
                     }
                     Event::KeyDown { keycode: Some(Keycode::Down | Keycode::S), .. }
                     | Event::GamepadButtonDown { button: Button::DPadDown, .. } => {
-                        menu_idx = (menu_idx + 1) % 7;
+                        menu_idx = (menu_idx + 1) % 3;
                     }
                     Event::MouseMotion { x, y, .. } => {
                         let (win_w, win_h) = window.size();
                         let mx = if win_w > 0 { x * 1280.0 / (win_w as f32) } else { x };
                         let my = if win_h > 0 { y * 720.0 / (win_h as f32) } else { y };
-                        if mx >= 738.0 && mx <= 1222.0 && my >= 138.0 && my <= 530.0 {
+                        if mx >= 738.0 && mx <= 1222.0 && my >= 138.0 && my <= 306.0 {
                             let row = ((my - 138.0) / 56.0).floor() as usize;
-                            if row < 7 { menu_idx = row; }
+                            if row < 3 { menu_idx = row; }
                         }
                     }
                     Event::MouseButtonDown { mouse_btn: MouseButton::Left, x, y, .. } => {
                         let (win_w, win_h) = window.size();
                         let mx = if win_w > 0 { x * 1280.0 / (win_w as f32) } else { x };
                         let my = if win_h > 0 { y * 720.0 / (win_h as f32) } else { y };
-                        if mx < 720.0 || mx > 1240.0 || my < 72.0 || my > 592.0 {
+                        if mx < 720.0 || mx > 1240.0 || my < 72.0 || my > 336.0 {
                             menu_open = false;
-                        } else if mx >= 738.0 && mx <= 1222.0 && my >= 138.0 && my <= 530.0 {
+                        } else if mx >= 738.0 && mx <= 1222.0 && my >= 138.0 && my <= 306.0 {
                             let row = ((my - 138.0) / 56.0).floor() as usize;
-                            if row < 7 { menu_idx = row; activate_menu = true; }
+                            if row < 3 { menu_idx = row; activate_menu = true; }
                         }
                     }
                     Event::KeyDown { keycode: Some(Keycode::Return | Keycode::Space), repeat: false, .. }
@@ -508,7 +626,7 @@ fn run_graphical_title_picker(
                         3 => { gpu::hud::toggle_hud(); gpu::hud::notify_save_activity("TOGGLED HUD"); }
                         4 => { is_fullscreen = !is_fullscreen; let _ = window.set_fullscreen(is_fullscreen); }
                         5 => { audio_enabled = !audio_enabled; gpu::hud::notify_save_activity(if audio_enabled { "AUDIO: ON" } else { "AUDIO: MUTED" }); }
-                        6 => return None,
+                        2 => return None,
                         _ => {}
                     }
                 }
@@ -622,7 +740,8 @@ fn run_graphical_title_picker(
                     button: Button::DPadUp,
                     ..
                 } => {
-                    if menu_focused { menu_open = true; continue; }
+                    if gear_focused { gear_open = true; menu_open = false; continue; }
+                    if menu_focused { menu_open = true; gear_open = false; continue; }
                     if focus_dots { focus_dots = false; } else { menu_focused = true; }
                 }
                 Event::KeyDown {
@@ -633,7 +752,8 @@ fn run_graphical_title_picker(
                     button: Button::DPadLeft,
                     ..
                 } => {
-                    menu_focused = false;
+                    if menu_focused { menu_focused = false; gear_focused = true; continue; }
+                    gear_focused = false;
                     selected = if selected == 0 { paths.len() - 1 } else { selected - 1 };
                     let max_s = ((paths.len().saturating_sub(5)) as f32 * 184.0).max(0.0); scroll_pos = ((selected.saturating_sub(1)) as f32 * 184.0).clamp(0.0, max_s);
                 }
@@ -645,6 +765,7 @@ fn run_graphical_title_picker(
                     button: Button::DPadRight,
                     ..
                 } => {
+                    if gear_focused { gear_focused = false; menu_focused = true; continue; }
                     menu_focused = false;
                     selected = (selected + 1) % paths.len();
                     let max_s = ((paths.len().saturating_sub(5)) as f32 * 184.0).max(0.0); scroll_pos = ((selected.saturating_sub(1)) as f32 * 184.0).clamp(0.0, max_s);
@@ -676,7 +797,8 @@ fn run_graphical_title_picker(
                         editing_profile = Some(cur);
                         continue;
                     }
-                    if menu_focused { menu_open = true; continue; }
+                    if gear_focused { gear_open = true; menu_open = false; continue; }
+                    if menu_focused { menu_open = true; gear_open = false; continue; }
                     if focus_dots {
                         focus_dots = false;
                         if paths.get(selected).map(|s| s == "--profile").unwrap_or(false) {
@@ -689,7 +811,8 @@ fn run_graphical_title_picker(
                         }
                         continue;
                     }
-                    if menu_focused { menu_open = true; continue; }
+                    if gear_focused { gear_open = true; menu_open = false; continue; }
+                    if menu_focused { menu_open = true; gear_open = false; continue; }
                     if focus_dots {
                         focus_dots = false;
                         if paths.get(selected).map(|s| s == "--profile").unwrap_or(false) {
@@ -719,7 +842,8 @@ fn run_graphical_title_picker(
                         editing_profile = Some(cur);
                         continue;
                     }
-                    if menu_focused { menu_open = true; continue; }
+                    if gear_focused { gear_open = true; menu_open = false; continue; }
+                    if menu_focused { menu_open = true; gear_open = false; continue; }
                     if focus_dots {
                         focus_dots = false;
                         if paths.get(selected).map(|s| s == "--profile").unwrap_or(false) {
@@ -766,7 +890,8 @@ fn run_graphical_title_picker(
                         editing_profile = Some(cur);
                         continue;
                     }
-                    if menu_focused { menu_open = true; continue; }
+                    if gear_focused { gear_open = true; menu_open = false; continue; }
+                    if menu_focused { menu_open = true; gear_open = false; continue; }
                     if focus_dots {
                         focus_dots = false;
                         if paths.get(selected).map(|s| s == "--profile").unwrap_or(false) {
@@ -831,7 +956,7 @@ fn run_graphical_title_picker(
                     let is_save_mgr = items.get(selected).map(|(t, _)| t.contains("SAVEDATA")).unwrap_or(false);
                     let btn_w = if is_save_mgr { 230.0 } else { 190.0 };
 
-                    if mx >= 1148.0 && mx <= 1240.0 && my >= 26.0 && my <= 60.0 { menu_focused = true; edge_vel = 0.0; } else if my >= btn_y && my <= btn_y + 46.0 && mx >= 68.0 && mx <= 68.0 + btn_w {
+                    if mx >= 1094.0 && mx <= 1136.0 && my >= 26.0 && my <= 60.0 { gear_focused = true; menu_focused = false; edge_vel = 0.0; } else if mx >= 1148.0 && mx <= 1240.0 && my >= 26.0 && my <= 60.0 { menu_focused = true; gear_focused = false; edge_vel = 0.0; } else if my >= btn_y && my <= btn_y + 46.0 && mx >= 68.0 && mx <= 68.0 + btn_w {
                         focus_dots = false;
                     } else if my >= btn_y && my <= btn_y + 46.0 && mx >= 68.0 + btn_w + 18.0 && mx <= 68.0 + btn_w + 72.0 {
                         focus_dots = true;
@@ -915,8 +1040,15 @@ fn run_graphical_title_picker(
                     let (win_w, win_h) = window.size();
                     let x = if win_w > 0 { x * 1280.0 / (win_w as f32) } else { x };
                     let y = if win_h > 0 { y * 720.0 / (win_h as f32) } else { y };
+                    if x >= 1094.0 && x <= 1136.0 && y >= 26.0 && y <= 60.0 {
+                        gear_open = !gear_open;
+                        menu_open = false;
+                        fps_typing = false;
+                        continue;
+                    }
                     if x >= 1148.0 && x <= 1240.0 && y >= 26.0 && y <= 60.0 {
                         menu_open = !menu_open;
+                        gear_open = false;
                         continue;
                     }
                     let btn_y = 720.0 - 153.0;
@@ -933,7 +1065,8 @@ fn run_graphical_title_picker(
                             return Some(chosen);
                         }
                     } else if y >= btn_y && y <= btn_y + 52.0 && x >= 65.0 && x <= 68.0 + btn_w {
-                        if menu_focused { menu_open = true; continue; }
+                        if gear_focused { gear_open = true; menu_open = false; continue; }
+                    if menu_focused { menu_open = true; gear_open = false; continue; }
                     if focus_dots {
                         focus_dots = false;
                         if paths.get(selected).map(|s| s == "--profile").unwrap_or(false) {
@@ -1033,12 +1166,8 @@ fn run_graphical_title_picker(
             scroll_pos = (scroll_pos + edge_vel).clamp(0.0, max_s);
         }
         let menu_items = vec![
-            ("CALIBRATE CONTROLLER".to_string(), if calibrated { "CENTERED OK".to_string() } else { "RUN CALIB".to_string() }),
+            ("CALIBRATE CONTROLLER".to_string(), if calibrated { "CENTERED OK".to_string() } else { "OPEN HUB".to_string() }),
             ("KEYMAP".to_string(), if keymap_nordic { "NORDIC QWERTY".to_string() } else { "US ANSI QWERTY".to_string() }),
-            ("V-SYNC".to_string(), if gpu::hud::is_vsync_enabled() { "ON (60 FPS)".to_string() } else { "OFF (UNCAP)".to_string() }),
-            ("TELEMETRY HUD".to_string(), if gpu::hud::is_hud_visible() { "VISIBLE".to_string() } else { "HIDDEN".to_string() }),
-            ("DISPLAY MODE".to_string(), if is_fullscreen { "FULLSCREEN".to_string() } else { "WINDOWED".to_string() }),
-            ("AUDIO MIXER".to_string(), if audio_enabled { "48KHZ STEREO".to_string() } else { "MUTED".to_string() }),
             ("QUIT EMULATOR".to_string(), "EXIT".to_string()),
         ];
         hle::pad::update_calibration_telemetry(active_gp.as_mut());
@@ -1047,7 +1176,7 @@ fn run_graphical_title_picker(
                 let _ = gp.set_led(r, g, b);
             }
         }
-        hle::video_out::render_launcher_frame(&items, selected, scroll_pos, focus_dots, menu_open, menu_focused, menu_idx, &menu_items, calib_open, calib_idx, keymap_open, keymap_idx, keymap_waiting, keymap_nordic, &keymap_binds);
+        hle::video_out::render_launcher_frame(&items, selected, scroll_pos, focus_dots, menu_open, menu_focused, menu_idx, &menu_items, calib_open, calib_idx, keymap_open, keymap_idx, keymap_waiting, keymap_nordic, &keymap_binds, gear_open, gear_focused, gear_idx, fps_typing, &fps_buf, is_fullscreen, audio_enabled);
         frames_shown = frames_shown.saturating_add(1);
         if !gpu::hud::is_vsync_enabled() {
             thread::sleep(Duration::from_millis(2));
