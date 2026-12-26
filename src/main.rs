@@ -459,8 +459,9 @@ fn run_graphical_title_picker(
                             items[selected].0 = "TYPE NAME: _".to_string();
                             items[selected].1 = "[ENTER] SAVE   [ESC] CANCEL".to_string();
                             editing_profile = Some(String::new());
-                        } else {
-                            gpu::hud::toggle_hud();
+                        } else if let Some(chosen) = browse_for_ps5_binary() {
+                            record_recent_title(&chosen);
+                            return Some(chosen);
                         }
                     } else if y >= btn_y && y <= btn_y + 52.0 && x >= 65.0 && x <= 68.0 + btn_w {
                         if paths[selected] == "--profile" {
@@ -524,6 +525,37 @@ fn run_graphical_title_picker(
         thread::sleep(Duration::from_millis(16));
     }
 }
+fn browse_for_ps5_binary() -> Option<String> {
+    if let Ok(out) = std::process::Command::new("kdialog")
+        .args(["--getopenfilename", ".", "*.elf *.self *.pkg | PS5 Binaries (*.elf, *.self, *.pkg)"])
+        .output()
+    {
+        if out.status.success() {
+            let p = String::from_utf8_lossy(&out.stdout).trim().to_string();
+            if !p.is_empty() {
+                return Some(p);
+            }
+        }
+    }
+    if let Ok(out) = std::process::Command::new("zenity")
+        .args([
+            "--file-selection",
+            "--title=Select PS5 Binary (.elf, .self, .pkg)",
+            "--file-filter=PS5 Binaries | *.elf *.self *.pkg",
+        ])
+        .output()
+    {
+        if out.status.success() {
+            let p = String::from_utf8_lossy(&out.stdout).trim().to_string();
+            if !p.is_empty() {
+                return Some(p);
+            }
+        }
+    }
+    println!("[Launcher] Install kdialog or zenity to browse files graphically, or place files in ./games/");
+    None
+}
+
 fn return_to_main_menu() -> ! {
     println!("[Launcher] Returning to PlayStation 5 System Launcher...");
     if let Ok(exe) = std::env::current_exe() {
