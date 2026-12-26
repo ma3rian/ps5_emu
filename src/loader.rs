@@ -4,6 +4,7 @@ use std::io::{self, Cursor, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
 const PKG_MAGIC: u32 = 0x7F43_4E54;
+const PS5_PKG_MAGIC: u32 = 0x7F46_4948;
 const SELF_MAGIC: u32 = 0x1D3D_154F;
 const ELF_MAGIC: u32 = 0x7F45_4C46;
 
@@ -85,11 +86,37 @@ pub fn load_ps5_executable(input_path: &str) -> Result<Vec<u8>, Box<dyn std::err
             extract_elf_from_self(&data)
         }
         PKG_MAGIC => {
-            println!("[Loader] Detected PS5 PKG container ({} bytes), unpacking entries...", data.len());
+            println!("[Loader] Detected CNT PKG container ({} bytes), unpacking entries...", data.len());
             extract_pkg_and_eboot(&data, Path::new("./game_data"))
+        }
+        PS5_PKG_MAGIC => {
+            println!("[Loader] Detected PS5 FIH PKG container ({} bytes), scanning for unencrypted ELF...", data.len());
+            extract_ps5_fih_pkg(&data, Path::new("./game_data"))
         }
         _ => Err(format!("Unsupported PS5 file magic: {:#010x}", magic_be).into()),
     }
+}
+
+fn extract_ps5_fih_pkg(pkg_data: &[u8], out_dir: &Path) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
+    let _ = fs::create_dir_all(out_dir);
+    for offset in (0..pkg_data.len().saturating_sub(64)).step_by(16) {
+        if &pkg_data[offset..offset + 4] == b"ELF" && pkg_data[offset + 4] == 2 {
+            println!("[PS5 PKG] Found unencrypted 64-bit Prospero ELF at offset {:#x}", offset);
+            return Ok(pkg_data[offset..].to_vec());
+        }
+    }
+    let local_eboot = out_dir.join("eboot.bin");
+    if local_eboot.exists() {
+        if let Ok(buf) = fs::read(&local_eboot) {
+            if buf.starts_with(b"ELF") {
+                return Ok(buf);
+            }
+            if let Ok(extracted) = extract_elf_from_self(&buf) {
+                return Ok(extracted);
+            }
+        }
+    }
+    Err("PS5 FIH PKG is PFS/AES-encrypted (or a delta .update.pkg patch). Provide a decrypted eboot.bin ELF dump to boot.".into())
 }
 
 fn extract_elf_from_self(self_data: &[u8]) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
