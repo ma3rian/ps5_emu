@@ -39,10 +39,9 @@ A high-performance PlayStation 5 (Prospero) user-mode emulator and Vulkan 1.4 / 
 ```bash
 git clone https://github.com
 cd ps5_emu
-mkdir -p games game_data save_data screenshots
-cargo build --release
-cargo run --release
+./install.sh
 ```
+This builds `ps5_emu` in release mode and creates a **PS5_EMU** shortcut on your Desktop and in your Linux Application Menu.
 
 ### Running PS5 Binaries
 - **System Launcher:** Place unencrypted `.elf`, `.self`, or `.pkg` files in `./games/` and run `cargo run --release` to pick a title with keyboard, mouse, or a DualSense controller.
