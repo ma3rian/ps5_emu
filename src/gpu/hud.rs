@@ -244,7 +244,9 @@ fn draw_hd_tile_artwork(
     meta: &str,
     is_sel: bool,
 ) {
-    let theme = if title.contains("BREAKOUT") {
+    let theme = if title.contains("PROFILE") {
+        2
+    } else if title.contains("BREAKOUT") {
         1
     } else if title.contains("SAVEDATA") {
         2
@@ -321,7 +323,9 @@ fn draw_hd_tile_artwork(
         }
     }
 
-    let badge = if title.contains("BREAKOUT") {
+    let badge = if title.contains("PROFILE") {
+        "PROFILE"
+    } else if title.contains("BREAKOUT") {
         "BREAKOUT"
     } else if title.contains("SAVEDATA") {
         "SAVES"

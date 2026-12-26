@@ -194,6 +194,12 @@ fn build_launcher_entries(search_dir: Option<&Path>) -> (Vec<(String, String)>, 
     }
 
     items.push((
+        format!("LOCAL PROFILE: {}", hle::net::current_profile_label()),
+        "[PROFILE] SWITCH USER / LAN".to_string(),
+    ));
+    paths.push("--profile".to_string());
+
+    items.push((
         format!("SAVEDATA MANAGER ({} FILES, {} KB) - SELECT TO CLEAR", save_count, save_bytes / 1024),
         "[DEL / SQUARE]".to_string(),
     ));
@@ -224,14 +230,8 @@ fn run_graphical_title_picker(
                 | Event::GamepadButtonDown {
                     button: Button::Guide,
                     ..
-                } => {
-                    return_to_main_menu();
-                }
-                Event::KeyDown {
-                    keycode: Some(Keycode::Escape),
-                    ..
-                }
-                | Event::GamepadButtonDown {
+                } => return None,
+                Event::GamepadButtonDown {
                     button: Button::East,
                     ..
                 } => return None,
@@ -275,6 +275,18 @@ fn run_graphical_title_picker(
                     button: Button::South,
                     ..
                 } => {
+                    if paths[selected] == "--profile" {
+                        hle::net::cycle_local_profile();
+                        items[selected].0 = format!("LOCAL PROFILE: {}", hle::net::current_profile_label());
+                        gpu::hud::notify_save_activity(hle::net::current_profile_label());
+                        continue;
+                    }
+                    if paths[selected] == "--profile" {
+                        hle::net::cycle_local_profile();
+                        items[selected].0 = format!("LOCAL PROFILE: {}", hle::net::current_profile_label());
+                        gpu::hud::notify_save_activity(hle::net::current_profile_label());
+                        continue;
+                    }
                     if paths[selected] == "--clear-saves" {
                         clear_savedata_files();
                         let rebuilt = build_launcher_entries(search_dir);
@@ -292,6 +304,12 @@ fn run_graphical_title_picker(
                     repeat: false,
                     ..
                 } if !keymod.intersects(Mod::LALTMOD | Mod::RALTMOD) && frames_shown > 10 => {
+                    if paths[selected] == "--profile" {
+                        hle::net::cycle_local_profile();
+                        items[selected].0 = format!("LOCAL PROFILE: {}", hle::net::current_profile_label());
+                        gpu::hud::notify_save_activity(hle::net::current_profile_label());
+                        continue;
+                    }
                     if paths[selected] == "--clear-saves" {
                         clear_savedata_files();
                         let rebuilt = build_launcher_entries(search_dir);

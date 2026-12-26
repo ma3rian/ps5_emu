@@ -257,3 +257,19 @@ pub fn register_by_name(handlers: &mut HashMap<&'static str, usize>) {
     handlers.insert("sceNetCtlTerm", sce_net_ctl_term as *const () as usize);
     handlers.insert("sceNetCtlGetState", sce_net_ctl_get_state as *const () as usize);
 }
+
+use std::sync::atomic::AtomicUsize;
+static LOCAL_PROFILE_IDX: AtomicUsize = AtomicUsize::new(0);
+
+pub fn current_profile_label() -> &'static str {
+    match LOCAL_PROFILE_IDX.load(Ordering::Relaxed) % 3 {
+        0 => "PLAYER 1 (LOCAL LAN)",
+        1 => "HOMEBREW DEV (OFFLINE)",
+        _ => "GUEST USER (LOCAL LAN)",
+    }
+}
+
+pub fn cycle_local_profile() {
+    LOCAL_PROFILE_IDX.fetch_add(1, Ordering::SeqCst);
+    println!("[Profile/Net] Switched active local profile -> {}", current_profile_label());
+}
