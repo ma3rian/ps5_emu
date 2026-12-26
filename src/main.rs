@@ -210,7 +210,7 @@ fn run_graphical_title_picker(
     let (mut items, mut paths) = build_launcher_entries(search_dir);
     let mut selected: usize = if paths.len() > 1 { 1 } else { 0 };
     let mut is_fullscreen = false;
-    let opened_at = std::time::Instant::now();
+    let mut frames_shown: u32 = 0;
 
     loop {
         for event in event_pump.poll_iter() {
@@ -278,8 +278,9 @@ fn run_graphical_title_picker(
                 Event::KeyDown {
                     keycode: Some(Keycode::Return | Keycode::Space),
                     keymod,
+                    repeat: false,
                     ..
-                } if !keymod.intersects(Mod::LALTMOD | Mod::RALTMOD) && opened_at.elapsed().as_millis() > 250 => {
+                } if !keymod.intersects(Mod::LALTMOD | Mod::RALTMOD) && frames_shown > 10 => {
                     if paths[selected] == "--clear-saves" {
                         clear_savedata_files();
                         let rebuilt = build_launcher_entries(search_dir);
@@ -347,6 +348,7 @@ fn run_graphical_title_picker(
         }
 
         hle::video_out::render_launcher_frame(&items, selected);
+        frames_shown = frames_shown.saturating_add(1);
         thread::sleep(Duration::from_millis(16));
     }
 }
