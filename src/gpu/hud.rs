@@ -112,6 +112,7 @@ pub fn record_draw_and_build_vertices(
         draw_ps5_text(&mut verts, screen_w, screen_h, bx + 18.0, 34.0, 1.5, &toast, [0.96, 0.99, 1.0, 1.0]);
     }
 
+
     verts
 }
 pub fn build_launcher_ui_vertices(
@@ -124,6 +125,8 @@ pub fn build_launcher_ui_vertices(
     menu_open: bool,
     menu_idx: usize,
     menu_items: &[(String, String)],
+    calib_open: bool,
+    calib_idx: usize,
 ) -> Vec<f32> {
     let screen_w = 1280.0f32;
     let screen_h = 720.0f32;
@@ -321,6 +324,99 @@ pub fn build_launcher_ui_vertices(
             draw_ps5_text(&mut verts, screen_w, screen_h, dx + 32.0, ry + 14.0, 1.5, opt_label, fg);
             draw_ps5_text(&mut verts, screen_w, screen_h, dx + dw - 175.0, ry + 14.0, 1.45, opt_val, val_fg);
         }
+    }
+
+    if calib_open {
+        let cal = crate::hle::pad::get_calibration_snapshot();
+        push_rect(&mut verts, screen_w, screen_h, 0.0, 0.0, screen_w, screen_h, [0.01, 0.03, 0.09, 0.94]);
+        push_rect(&mut verts, screen_w, screen_h, 54.0, 38.0, screen_w - 108.0, screen_h - 76.0, [0.04, 0.08, 0.18, 0.98]);
+        push_rect(&mut verts, screen_w, screen_h, 54.0, 38.0, screen_w - 108.0, 4.0, [0.25, 0.85, 1.0, 1.0]);
+
+        draw_ps5_text(&mut verts, screen_w, screen_h, 88.0, 62.0, 2.2, "CONTROLLER HUB & LIVE CALIBRATION", [1.0, 1.0, 1.0, 1.0]);
+        let dev_line = format!("DEVICE: {}   |   LINK: {}", cal.name, cal.transport);
+        draw_ps5_text(&mut verts, screen_w, screen_h, 88.0, 102.0, 1.5, &dev_line, [0.35, 0.92, 0.68, 1.0]);
+
+        // Left & Right Analog Stick Live Visualizer Boxes
+        let draw_stick = |v: &mut Vec<f32>, cx: f32, cy: f32, rx: i16, ry: i16, ox: i32, oy: i32, dz_pct: u8, label: &str| {
+            let r = 82.0f32;
+            push_rect(v, screen_w, screen_h, cx - r, cy - r, r * 2.0, r * 2.0, [0.08, 0.15, 0.30, 0.95]);
+            let dz_r = r * (dz_pct as f32 / 100.0);
+            push_rect(v, screen_w, screen_h, cx - dz_r, cy - dz_r, dz_r * 2.0, dz_r * 2.0, [0.16, 0.34, 0.58, 0.75]);
+            push_rect(v, screen_w, screen_h, cx - r, cy - 1.0, r * 2.0, 2.0, [0.25, 0.45, 0.72, 0.65]);
+            push_rect(v, screen_w, screen_h, cx - 1.0, cy - r, 2.0, r * 2.0, [0.25, 0.45, 0.72, 0.65]);
+
+            let raw_px = cx + ((rx as f32) / 32768.0) * (r - 8.0);
+            let raw_py = cy + ((ry as f32) / 32768.0) * (r - 8.0);
+            push_rect(v, screen_w, screen_h, raw_px - 4.0, raw_py - 4.0, 8.0, 8.0, [0.95, 0.45, 0.35, 0.85]);
+
+            let cal_x = ((rx as i32 - ox).clamp(-32768, 32767) as f32 / 32768.0) * (r - 8.0);
+            let cal_y = ((ry as i32 - oy).clamp(-32768, 32767) as f32 / 32768.0) * (r - 8.0);
+            push_rect(v, screen_w, screen_h, cx + cal_x - 6.0, cy + cal_y - 6.0, 12.0, 12.0, [0.30, 0.95, 1.0, 1.0]);
+            draw_ps5_text(v, screen_w, screen_h, cx - 72.0, cy + r + 14.0, 1.35, label, [0.85, 0.92, 1.0, 1.0]);
+        };
+
+        draw_stick(&mut verts, 210.0, 250.0, cal.raw_lx, cal.raw_ly, cal.offset_lx, cal.offset_ly, cal.deadzone_pct, "LEFT STICK (CYAN=CAL)");
+        draw_stick(&mut verts, 430.0, 250.0, cal.raw_rx, cal.raw_ry, cal.offset_rx, cal.offset_ry, cal.deadzone_pct, "RIGHT STICK (RED=RAW)");
+
+        // L2 & R2 Trigger Live Bars + Active Buttons
+        let l2_fill = ((cal.raw_l2.max(0) as f32) / 32767.0) * 260.0;
+        let r2_fill = ((cal.raw_r2.max(0) as f32) / 32767.0) * 260.0;
+        draw_ps5_text(&mut verts, screen_w, screen_h, 128.0, 384.0, 1.35, "L2 TRIGGER", [0.75, 0.85, 1.0, 1.0]);
+        push_rect(&mut verts, screen_w, screen_h, 250.0, 382.0, 260.0, 18.0, [0.10, 0.18, 0.34, 0.95]);
+        push_rect(&mut verts, screen_w, screen_h, 250.0, 382.0, l2_fill, 18.0, [0.25, 0.85, 1.0, 1.0]);
+
+        draw_ps5_text(&mut verts, screen_w, screen_h, 128.0, 416.0, 1.35, "R2 TRIGGER", [0.75, 0.85, 1.0, 1.0]);
+        push_rect(&mut verts, screen_w, screen_h, 250.0, 414.0, 260.0, 18.0, [0.10, 0.18, 0.34, 0.95]);
+        push_rect(&mut verts, screen_w, screen_h, 250.0, 414.0, r2_fill, 18.0, [0.30, 0.95, 0.65, 1.0]);
+
+        let btn_line = format!("PRESSED: {}", cal.active_buttons);
+        draw_ps5_text(&mut verts, screen_w, screen_h, 128.0, 456.0, 1.45, &btn_line, [1.0, 0.92, 0.55, 1.0]);
+
+        // Right-Side Device-Specific Calibration Controls
+        let (spec_title, spec_val) = match cal.family {
+            crate::hle::pad::ControllerFamily::DualSense => (
+                "DUALSENSE HAPTICS & LED",
+                match cal.special_mode { 0 => "PS5 BLUE", 1 => "EMERALD", _ => "SUNSET" },
+            ),
+            crate::hle::pad::ControllerFamily::DualShock4 => (
+                "DUALSHOCK 4 LIGHTBAR",
+                match cal.special_mode { 0 => "PS4 BLUE", 1 => "EMERALD", _ => "SUNSET" },
+            ),
+            crate::hle::pad::ControllerFamily::Nintendo => (
+                "SWITCH A/B & X/Y SWAP",
+                match cal.special_mode { 1 => "PS LAYOUT ON", _ => "NATIVE LAYOUT" },
+            ),
+            crate::hle::pad::ControllerFamily::Xbox => (
+                "XBOX IMPULSE RUMBLE",
+                match cal.special_mode { 0 => "100% FORCE", 1 => "50% FORCE", _ => "OFF" },
+            ),
+            _ => (
+                "GENERIC HID PROFILE",
+                match cal.special_mode { 0 => "STANDARD", 1 => "SENSITIVE", _ => "SMOOTH" },
+            ),
+        };
+
+        let rows = [
+            ("ZERO / CENTER STICKS NOW".to_string(), format!("L:{},{} R:{},{}", cal.offset_lx, cal.offset_ly, cal.offset_rx, cal.offset_ry)),
+            ("ANALOG STICK DEADZONE".to_string(), format!("{}%", cal.deadzone_pct)),
+            (spec_title.to_string(), spec_val.to_string()),
+            ("TEST VIBRATION & LIGHTBAR".to_string(), "PULSE".to_string()),
+            ("SAVE & RETURN TO HOME".to_string(), "DONE".to_string()),
+        ];
+
+        for (i, (lbl, val)) in rows.iter().enumerate() {
+            let rx = 590.0;
+            let ry = 162.0 + (i as f32) * 64.0;
+            let rw = 600.0;
+            let is_sel = i == calib_idx;
+            push_rect(&mut verts, screen_w, screen_h, rx, ry, rw, 52.0, if is_sel { [0.95, 0.98, 1.0, 1.0] } else { [0.08, 0.15, 0.30, 0.90] });
+            let fg = if is_sel { [0.03, 0.07, 0.18, 1.0] } else { [0.95, 0.98, 1.0, 1.0] };
+            let vfg = if is_sel { [0.08, 0.38, 0.78, 1.0] } else { [0.40, 0.88, 1.0, 1.0] };
+            draw_ps5_text(&mut verts, screen_w, screen_h, rx + 20.0, ry + 17.0, 1.5, lbl, fg);
+            draw_ps5_text(&mut verts, screen_w, screen_h, rx + rw - 190.0, ry + 17.0, 1.45, val, vfg);
+        }
+
+        draw_ps5_text(&mut verts, screen_w, screen_h, 88.0, screen_h - 68.0, 1.4, "SUPPORTS USB & BLUETOOTH: DUALSENSE, DUALSHOCK 4, XBOX, SWITCH PRO, 8BITDO & HID", [0.65, 0.80, 0.96, 1.0]);
     }
 
     verts

@@ -207,6 +207,7 @@ fn run_guest_video_demo() {
 fn run_graphical_title_picker(
     event_pump: &mut sdl3::EventPump,
     window: &mut sdl3::video::Window,
+    gp_subsys: Option<&sdl3::GamepadSubsystem>,
     search_dir: Option<&Path>,
 ) -> Option<String> {
     let (mut items, mut paths) = build_launcher_entries(search_dir);
@@ -222,10 +223,89 @@ fn run_graphical_title_picker(
     let mut keymap_idx: usize = 0;
     let mut audio_enabled = true;
     let mut calibrated = false;
+    let mut calib_open = false;
+    let mut calib_idx: usize = 0;
+    let mut active_gp: Option<sdl3::gamepad::Gamepad> = gp_subsys.as_ref().and_then(|s| s.gamepads().ok().and_then(|ids| ids.into_iter().next().and_then(|id| s.open(id).ok())));
 
     loop {
         for event in event_pump.poll_iter() {
-                if menu_open {
+                if calib_open {
+                let mut act_cal = false;
+                match event {
+                    Event::Quit { .. } => unsafe { libc::_exit(0); },
+                    Event::GamepadAdded { which, .. } => {
+                        if let Some(ref sub) = gp_subsys {
+                            if let Ok(gp) = sub.open(which) {
+                                active_gp = Some(gp);
+                            }
+                        }
+                    }
+                    Event::KeyDown { keycode: Some(Keycode::Escape), repeat: false, .. }
+
+                    | Event::GamepadButtonDown { button: Button::East | Button::Guide, .. } => {
+                        calib_open = false;
+                    }
+                    Event::KeyDown { keycode: Some(Keycode::Up | Keycode::W), .. }
+                    | Event::GamepadButtonDown { button: Button::DPadUp, .. } => {
+                        calib_idx = if calib_idx == 0 { 4 } else { calib_idx - 1 };
+                    }
+                    Event::KeyDown { keycode: Some(Keycode::Down | Keycode::S), .. }
+                    | Event::GamepadButtonDown { button: Button::DPadDown, .. } => {
+                        calib_idx = (calib_idx + 1) % 5;
+                    }
+                    Event::MouseMotion { x, y, .. } => {
+                        let (win_w, win_h) = window.size();
+                        let mx = if win_w > 0 { x * 1280.0 / (win_w as f32) } else { x };
+                        let my = if win_h > 0 { y * 720.0 / (win_h as f32) } else { y };
+                        if mx >= 590.0 && mx <= 1190.0 && my >= 162.0 && my <= 482.0 {
+                            let r = ((my - 162.0) / 64.0).floor() as usize;
+                            if r < 5 { calib_idx = r; }
+                        }
+                    }
+                    Event::MouseButtonDown { mouse_btn: MouseButton::Left, x, y, .. } => {
+                        let (win_w, win_h) = window.size();
+                        let mx = if win_w > 0 { x * 1280.0 / (win_w as f32) } else { x };
+                        let my = if win_h > 0 { y * 720.0 / (win_h as f32) } else { y };
+                        if mx >= 590.0 && mx <= 1190.0 && my >= 162.0 && my <= 482.0 {
+                            let r = ((my - 162.0) / 64.0).floor() as usize;
+                            if r < 5 { calib_idx = r; act_cal = true; }
+                        }
+                    }
+                    Event::KeyDown { keycode: Some(Keycode::Return | Keycode::Space), repeat: false, .. }
+                    | Event::GamepadButtonDown { button: Button::South, .. } => {
+                        act_cal = true;
+                    }
+                    _ => {}
+                }
+                if act_cal {
+                    match calib_idx {
+                        0 => {
+                            hle::pad::calibrate_center_now();
+                            calibrated = true;
+                            gpu::hud::notify_save_activity("STICKS ZEROED & SAVED");
+                        }
+                        1 => {
+                            hle::pad::cycle_deadzone();
+                        }
+                        2 => {
+                            hle::pad::cycle_controller_special_mode();
+                        }
+                        3 => {
+                            hle::pad::trigger_test_rumble();
+                            if let Some(ref mut gp) = active_gp {
+                                let _ = gp.set_rumble(45000, 45000, 350);
+                            }
+                            gpu::hud::notify_save_activity("RUMBLE & LED TEST");
+                        }
+                        4 => {
+                            calib_open = false;
+                        }
+                        _ => {}
+                    }
+                }
+                continue;
+            }
+            if menu_open {
                 let mut activate_menu = false;
                 match event {
                     Event::Quit { .. } => unsafe { libc::_exit(0); },
@@ -268,7 +348,7 @@ fn run_graphical_title_picker(
                 }
                 if activate_menu {
                     match menu_idx {
-                        0 => { calibrated = true; gpu::hud::notify_save_activity("CONTROLLER CALIBRATED"); }
+                        0 => { menu_open = false; calib_open = true; calib_idx = 0; }
                         1 => {
                             keymap_idx = (keymap_idx + 1) % 2;
                             let _ = fs::create_dir_all("./save_data");
@@ -805,7 +885,8 @@ fn run_graphical_title_picker(
             ("AUDIO MIXER".to_string(), if audio_enabled { "48KHZ STEREO".to_string() } else { "MUTED".to_string() }),
             ("QUIT EMULATOR".to_string(), "EXIT".to_string()),
         ];
-        hle::video_out::render_launcher_frame(&items, selected, scroll_pos, focus_dots, menu_open, menu_idx, &menu_items);
+        hle::pad::update_calibration_telemetry(active_gp.as_mut());
+        hle::video_out::render_launcher_frame(&items, selected, scroll_pos, focus_dots, menu_open, menu_idx, &menu_items, calib_open, calib_idx);
         frames_shown = frames_shown.saturating_add(1);
         thread::sleep(Duration::from_millis(16));
     }
@@ -886,12 +967,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let target_arg = if args.len() >= 2 && args[1] == "--cli" {
         loader::interactive_pick_binary(None)?
     } else if args.len() < 2 {
-        match run_graphical_title_picker(&mut event_pump, &mut window, None) {
+        match run_graphical_title_picker(&mut event_pump, &mut window, Some(&gamepad_subsystem), None) {
             Some(selected) => selected,
             None => return Ok(()),
         }
     } else if Path::new(&args[1]).is_dir() {
-        match run_graphical_title_picker(&mut event_pump, &mut window, Some(Path::new(&args[1]))) {
+        match run_graphical_title_picker(&mut event_pump, &mut window, Some(&gamepad_subsystem), Some(Path::new(&args[1]))) {
             Some(selected) => selected,
             None => return Ok(()),
         }

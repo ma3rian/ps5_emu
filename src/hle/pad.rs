@@ -85,14 +85,24 @@ pub fn update_from_sdl(gamepad: Option<&mut Gamepad>, keys: &[Keycode]) {
         if gp.button(Button::RightShoulder) { buttons |= 0x0000_0800; }
         if gp.button(Button::Start) { buttons |= 0x0000_0008; }
 
-        let ax_lx = gp.axis(sdl3::gamepad::Axis::LeftX);
-        let ax_ly = gp.axis(sdl3::gamepad::Axis::LeftY);
-        let ax_rx = gp.axis(sdl3::gamepad::Axis::RightX);
-        let ax_ry = gp.axis(sdl3::gamepad::Axis::RightY);
-        lx = ((ax_lx as i32 + 32768) >> 8).clamp(0, 255) as u8;
-        ly = ((ax_ly as i32 + 32768) >> 8).clamp(0, 255) as u8;
-        rx = ((ax_rx as i32 + 32768) >> 8).clamp(0, 255) as u8;
-        ry = ((ax_ry as i32 + 32768) >> 8).clamp(0, 255) as u8;
+        let cal = cal_state().lock().unwrap().clone();
+        if cal.family == ControllerFamily::Nintendo && cal.special_mode == 1 {
+            buttons &= !(0x0000_F000);
+            if gp.button(Button::East)  { buttons |= 0x0000_4000; }
+            if gp.button(Button::South) { buttons |= 0x0000_2000; }
+            if gp.button(Button::North) { buttons |= 0x0000_8000; }
+            if gp.button(Button::West)  { buttons |= 0x0000_1000; }
+        }
+        let dz = (cal.deadzone_pct as i32) * 327;
+        let apply_cal = |raw: i16, off: i32| -> u8 {
+            let v = (raw as i32 - off).clamp(-32768, 32767);
+            let clean = if v.abs() < dz { 0 } else { v };
+            ((clean + 32768) >> 8).clamp(0, 255) as u8
+        };
+        lx = apply_cal(gp.axis(sdl3::gamepad::Axis::LeftX), cal.offset_lx);
+        ly = apply_cal(gp.axis(sdl3::gamepad::Axis::LeftY), cal.offset_ly);
+        rx = apply_cal(gp.axis(sdl3::gamepad::Axis::RightX), cal.offset_rx);
+        ry = apply_cal(gp.axis(sdl3::gamepad::Axis::RightY), cal.offset_ry);
 
         let trig_l = gp.axis(sdl3::gamepad::Axis::TriggerLeft);
         let trig_r = gp.axis(sdl3::gamepad::Axis::TriggerRight);
@@ -216,4 +226,202 @@ pub fn register_by_name(handlers: &mut HashMap<&'static str, usize>) {
     handlers.insert("scePadSetLightBar", sce_pad_set_light_bar as *const () as usize);
     handlers.insert("scePadResetLightBar", sce_pad_reset_light_bar as *const () as usize);
     handlers.insert("scePadSetTriggerEffect", sce_pad_set_trigger_effect as *const () as usize);
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum ControllerFamily {
+    DualSense,
+    DualShock4,
+    Xbox,
+    Nintendo,
+    Generic,
+    None,
+}
+
+#[derive(Clone, Debug)]
+pub struct ControllerCalState {
+    pub name: String,
+    pub transport: String,
+    pub family: ControllerFamily,
+    pub raw_lx: i16,
+    pub raw_ly: i16,
+    pub raw_rx: i16,
+    pub raw_ry: i16,
+    pub raw_l2: i16,
+    pub raw_r2: i16,
+    pub offset_lx: i32,
+    pub offset_ly: i32,
+    pub offset_rx: i32,
+    pub offset_ry: i32,
+    pub deadzone_pct: u8,
+    pub special_mode: u8,
+    pub active_buttons: String,
+}
+
+static CAL_STATE: OnceLock<Mutex<ControllerCalState>> = OnceLock::new();
+
+pub fn cal_state() -> &'static Mutex<ControllerCalState> {
+    CAL_STATE.get_or_init(|| {
+        let mut st = ControllerCalState {
+            name: "NO CONTROLLER DETECTED".to_string(),
+            transport: "USB / BLUETOOTH READY".to_string(),
+            family: ControllerFamily::None,
+            raw_lx: 0,
+            raw_ly: 0,
+            raw_rx: 0,
+            raw_ry: 0,
+            raw_l2: 0,
+            raw_r2: 0,
+            offset_lx: 0,
+            offset_ly: 0,
+            offset_rx: 0,
+            offset_ry: 0,
+            deadzone_pct: 10,
+            special_mode: 0,
+            active_buttons: "NONE".to_string(),
+        };
+        if let Ok(txt) = std::fs::read_to_string("./save_data/controller_cal.txt") {
+            let vals: Vec<i32> = txt.split_whitespace().filter_map(|s| s.parse().ok()).collect();
+            if vals.len() >= 6 {
+                st.offset_lx = vals[0];
+                st.offset_ly = vals[1];
+                st.offset_rx = vals[2];
+                st.offset_ry = vals[3];
+                st.deadzone_pct = vals[4].clamp(0, 35) as u8;
+                st.special_mode = vals[5].clamp(0, 2) as u8;
+            }
+        }
+        Mutex::new(st)
+    })
+}
+
+fn save_cal_to_disk(st: &ControllerCalState) {
+    let _ = std::fs::create_dir_all("./save_data");
+    let data = format!(
+        "{} {} {} {} {} {}
+",
+        st.offset_lx, st.offset_ly, st.offset_rx, st.offset_ry, st.deadzone_pct, st.special_mode
+    );
+    let _ = std::fs::write("./save_data/controller_cal.txt", data);
+}
+
+fn detect_linux_transport(name: &str) -> String {
+    let lower = name.to_ascii_lowercase();
+    if lower.contains("bluetooth") || lower.contains("wireless") {
+        return "BLUETOOTH HID".to_string();
+    }
+    if let Ok(entries) = std::fs::read_dir("/sys/class/input") {
+        for entry in entries.flatten() {
+            let p = entry.path();
+            if p.file_name().and_then(|n| n.to_str()).unwrap_or("").starts_with("js") {
+                if let Ok(uniq) = std::fs::read_to_string(p.join("device/uniq")) {
+                    if uniq.trim().contains(':') {
+                        return "BLUETOOTH HID".to_string();
+                    }
+                }
+                if p.join("device/phys").exists() {
+                    if let Ok(phys) = std::fs::read_to_string(p.join("device/phys")) {
+                        if phys.to_ascii_lowercase().contains("usb") {
+                            return "USB WIRED".to_string();
+                        }
+                    }
+                }
+            }
+        }
+    }
+    "USB / HID".to_string()
+}
+
+pub fn update_calibration_telemetry(gp_opt: Option<&mut Gamepad>) {
+    let mut st = cal_state().lock().unwrap();
+    if let Some(gp) = gp_opt {
+        let name = gp.name().unwrap_or_else(|| "HID GAMEPAD".to_string());
+        let upper = name.to_ascii_uppercase();
+        st.family = if upper.contains("DUALSENSE") || upper.contains("PS5") {
+            ControllerFamily::DualSense
+        } else if upper.contains("DUALSHOCK") || upper.contains("PS4") || upper.contains("SONY") {
+            ControllerFamily::DualShock4
+        } else if upper.contains("XBOX") || upper.contains("MICROSOFT") || upper.contains("X-BOX") {
+            ControllerFamily::Xbox
+        } else if upper.contains("NINTENDO") || upper.contains("SWITCH") || upper.contains("PRO CONTROLLER") || upper.contains("JOY-CON") {
+            ControllerFamily::Nintendo
+        } else {
+            ControllerFamily::Generic
+        };
+        st.transport = detect_linux_transport(&name);
+        st.name = upper;
+        st.raw_lx = gp.axis(sdl3::gamepad::Axis::LeftX);
+        st.raw_ly = gp.axis(sdl3::gamepad::Axis::LeftY);
+        st.raw_rx = gp.axis(sdl3::gamepad::Axis::RightX);
+        st.raw_ry = gp.axis(sdl3::gamepad::Axis::RightY);
+        st.raw_l2 = gp.axis(sdl3::gamepad::Axis::TriggerLeft);
+        st.raw_r2 = gp.axis(sdl3::gamepad::Axis::TriggerRight);
+
+        let mut btns = Vec::new();
+        if gp.button(Button::South) { btns.push("CROSS/A"); }
+        if gp.button(Button::East) { btns.push("CIRCLE/B"); }
+        if gp.button(Button::West) { btns.push("SQUARE/X"); }
+        if gp.button(Button::North) { btns.push("TRIANGLE/Y"); }
+        if gp.button(Button::LeftShoulder) { btns.push("L1"); }
+        if gp.button(Button::RightShoulder) { btns.push("R1"); }
+        if gp.button(Button::Start) { btns.push("OPTIONS"); }
+        st.active_buttons = if btns.is_empty() { "NONE".to_string() } else { btns.join(" + ") };
+    } else {
+        st.name = "NO CONTROLLER CONNECTED".to_string();
+        st.transport = "CONNECT USB OR BLUETOOTH".to_string();
+        st.family = ControllerFamily::None;
+        st.raw_lx = 0;
+        st.raw_ly = 0;
+        st.raw_rx = 0;
+        st.raw_ry = 0;
+        st.raw_l2 = 0;
+        st.raw_r2 = 0;
+        st.active_buttons = "KEYBOARD FALLBACK".to_string();
+    }
+}
+
+pub fn get_calibration_snapshot() -> ControllerCalState {
+    cal_state().lock().unwrap().clone()
+}
+
+pub fn calibrate_center_now() {
+    let mut st = cal_state().lock().unwrap();
+    st.offset_lx = st.raw_lx as i32;
+    st.offset_ly = st.raw_ly as i32;
+    st.offset_rx = st.raw_rx as i32;
+    st.offset_ry = st.raw_ry as i32;
+    save_cal_to_disk(&st);
+    println!("[Pad Calib] Centered sticks: L=({}, {}), R=({}, {})", st.offset_lx, st.offset_ly, st.offset_rx, st.offset_ry);
+}
+
+pub fn cycle_deadzone() {
+    let mut st = cal_state().lock().unwrap();
+    st.deadzone_pct = match st.deadzone_pct {
+        5 => 10,
+        10 => 15,
+        15 => 20,
+        _ => 5,
+    };
+    save_cal_to_disk(&st);
+}
+
+pub fn cycle_controller_special_mode() {
+    let mut st = cal_state().lock().unwrap();
+    st.special_mode = (st.special_mode + 1) % 3;
+    if st.family == ControllerFamily::DualShock4 || st.family == ControllerFamily::DualSense {
+        let rgb = match st.special_mode {
+            0 => 0x0018_68FF,
+            1 => 0x0020_E888,
+            _ => 0x00FF_6820,
+        };
+        LIGHTBAR_RGB.store(rgb, Ordering::SeqCst);
+        LIGHTBAR_DIRTY.store(1, Ordering::SeqCst);
+    }
+    save_cal_to_disk(&st);
+}
+
+pub fn trigger_test_rumble() {
+    RUMBLE_LARGE.store(190, Ordering::SeqCst);
+    RUMBLE_SMALL.store(190, Ordering::SeqCst);
+    RUMBLE_DIRTY.store(1, Ordering::SeqCst);
 }
