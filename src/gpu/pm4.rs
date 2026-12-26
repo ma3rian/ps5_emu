@@ -1,3 +1,4 @@
+use crate::gpu::bc_decode::GnmTexFormat;
 use crate::gpu::shader_recompiler::{compile_rdna2_to_spirv, ShaderStage};
 use crate::hle::video_out;
 use std::sync::Mutex;
@@ -21,6 +22,7 @@ pub struct BoundTexture {
     pub addr: usize,
     pub width: u32,
     pub height: u32,
+    pub format: GnmTexFormat,
 }
 
 #[derive(Clone, Copy)]
@@ -49,6 +51,7 @@ struct GpuRegisterState {
     tex_addr: usize,
     tex_width: u32,
     tex_height: u32,
+    tex_format: GnmTexFormat,
     rtt_addr: usize,
     rtt_width: u32,
     rtt_height: u32,
@@ -69,6 +72,7 @@ static GPU_STATE: Mutex<GpuRegisterState> = Mutex::new(GpuRegisterState {
     tex_addr: 0,
     tex_width: 0,
     tex_height: 0,
+    tex_format: GnmTexFormat::Rgba8,
     rtt_addr: 0,
     rtt_width: 0,
     rtt_height: 0,
@@ -155,6 +159,7 @@ pub fn process_pm4_command_buffer(dcb_ptr: *const u32, size_bytes: u32) {
                                 if payload.len() >= 4 {
                                     st.tex_width = (payload[3] & 0x3FFF) + 1;
                                     st.tex_height = ((payload[3] >> 14) & 0x3FFF) + 1;
+                                    st.tex_format = GnmTexFormat::from_raw((payload[3] >> 28) & 0xF);
                                 }
                             }
                             0x210 => {
@@ -249,6 +254,7 @@ pub fn process_pm4_command_buffer(dcb_ptr: *const u32, size_bytes: u32) {
                             addr: st.tex_addr,
                             width: st.tex_width,
                             height: st.tex_height,
+                            format: st.tex_format,
                         };
                         let rtt = RenderTargetConfig {
                             rtt_addr: st.rtt_addr,
@@ -281,6 +287,7 @@ pub fn process_pm4_command_buffer(dcb_ptr: *const u32, size_bytes: u32) {
                             addr: st.tex_addr,
                             width: st.tex_width,
                             height: st.tex_height,
+                            format: st.tex_format,
                         };
                         let indexed = Some(IndexedDraw {
                             index_count,
@@ -317,6 +324,7 @@ pub fn process_pm4_command_buffer(dcb_ptr: *const u32, size_bytes: u32) {
                             addr: st.tex_addr,
                             width: st.tex_width,
                             height: st.tex_height,
+                            format: st.tex_format,
                         };
                         let indexed = Some(IndexedDraw {
                             index_count,

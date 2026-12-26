@@ -1,3 +1,4 @@
+pub mod bc_decode;
 pub mod hud;
 pub mod pm4;
 pub mod shader_recompiler;
@@ -1206,8 +1207,13 @@ impl VulkanPresenter {
                         texture.width,
                         texture.height,
                     ) {
-                        let byte_len = (texture.width * texture.height * 4) as usize;
-                        ptr::copy_nonoverlapping(texture.addr as *const u8, self.staging_mapped, byte_len);
+                        let decoded = bc_decode::decode_texture_to_rgba8(
+                            texture.addr,
+                            texture.width,
+                            texture.height,
+                            texture.format,
+                        );
+                        ptr::copy_nonoverlapping(decoded.as_ptr(), self.staging_mapped, decoded.len());
 
                         let cmd = self.command_buffer;
                         let _ = self.device.reset_command_buffer(cmd, vk::CommandBufferResetFlags::empty());
@@ -1283,8 +1289,8 @@ impl VulkanPresenter {
                             .image_info(&img_info)];
                         self.device.update_descriptor_sets(&write_ds, &[]);
                         println!(
-                            "[Vulkan 1.4] Uploaded {}x{} RGBA8 texture with {} mip levels & 16x anisotropy",
-                            texture.width, texture.height, gpu_tex.mip_levels
+                            "[Vulkan 1.4] Uploaded {}x{} {:?} texture with {} mip levels & 16x anisotropy",
+                            texture.width, texture.height, texture.format, gpu_tex.mip_levels
                         );
                         *tex_slot = Some((texture.addr, texture.width, texture.height, gpu_tex));
                     }
