@@ -242,7 +242,6 @@ fn push_rect(
     let y0 = (y / sh) * 2.0 - 1.0;
     let x1 = ((x + w) / sw) * 2.0 - 1.0;
     let y1 = ((y + h) / sh) * 2.0 - 1.0;
-    let layer = (verts.len() / 48) as f32;
     let z = if verts.is_empty() { 0.005f32 } else { 0.001f32 };
 
     let pts = [
