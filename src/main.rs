@@ -1,0 +1,336 @@
+mod dynlib;
+mod gpu;
+mod hle;
+mod loader;
+mod syscall;
+
+use goblin::elf::{program_header::*, Elf};
+use sdl3::event::{Event, WindowEvent};
+use sdl3::keyboard::{Keycode, Mod};
+use std::arch::asm;
+use std::env;
+use std::fs;
+use std::ptr;
+use std::thread;
+use std::time::Duration;
+
+const PAGE_SIZE: usize = 0x1000;
+const GUEST_BASE: usize = 0x0000_0008_0000_0000;
+const GUEST_STACK_ADDR: usize = 0x0000_0009_0000_0000;
+const GUEST_STACK_SIZE: usize = 0x20_0000;
+const GUEST_TLS_ADDR: usize = 0x0000_0009_1000_0000;
+const GUEST_TLS_SIZE: usize = 0x1_0000;
+const GUEST_DEMO_FB_ADDR: usize = 0x0000_0010_0000_0000;
+
+fn align_down(addr: usize, align: usize) -> usize {
+    addr & !(align - 1)
+}
+
+fn align_up(addr: usize, align: usize) -> usize {
+    (addr + align - 1) & !(align - 1)
+}
+
+fn elf_flags_to_prot(p_flags: u32) -> i32 {
+    let mut prot = 0;
+    if p_flags & PF_R != 0 {
+        prot |= libc::PROT_READ;
+    }
+    if p_flags & PF_W != 0 {
+        prot |= libc::PROT_WRITE;
+    }
+    if p_flags & PF_X != 0 {
+        prot |= libc::PROT_EXEC;
+    }
+    prot
+}
+
+fn run_guest_video_demo() {
+    let width: u32 = 1280;
+    let height: u32 = 720;
+    let fb_bytes = (width * height * 4) as usize;
+
+    unsafe {
+        let fb_ptr = libc::mmap(
+            GUEST_DEMO_FB_ADDR as *mut libc::c_void,
+            fb_bytes,
+            libc::PROT_READ | libc::PROT_WRITE,
+            libc::MAP_PRIVATE | libc::MAP_ANONYMOUS | libc::MAP_FIXED_NOREPLACE,
+            -1,
+            0,
+        );
+        if fb_ptr == libc::MAP_FAILED {
+            panic!("Failed to map guest demo framebuffer at {:#x}", GUEST_DEMO_FB_ADDR);
+        }
+
+        println!(
+            "[Guest Demo] Mapped 1280x720 RGBA framebuffer in guest RAM at {:#x}",
+            GUEST_DEMO_FB_ADDR
+        );
+
+        let pixels = std::slice::from_raw_parts_mut(fb_ptr as *mut u32, (width * height) as usize);
+        let mut frame: u32 = 0;
+
+        loop {
+            for y in 0..height {
+                let row_offset = (y * width) as usize;
+                let g = ((y * 255) / height) as u8;
+                for x in 0..width {
+                    let r = (((x + frame * 4) * 255) / width) as u8;
+                    let b = (((x ^ y).wrapping_add(frame * 2)) & 0xff) as u8;
+                    pixels[row_offset + x as usize] =
+                        0xFF00_0000 | ((r as u32) << 16) | ((g as u32) << 8) | (b as u32);
+                }
+            }
+
+            hle::video_out::present_frame(fb_ptr as *const u8, width, height);
+            frame = frame.wrapping_add(1);
+        }
+    }
+}
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let args: Vec<String> = env::args().collect();
+    if args.len() < 2 {
+        eprintln!("Usage: {} <path_to_ps5.elf_or_pkg | --demo>", args[0]);
+        std::process::exit(1);
+    }
+
+    fs::create_dir_all("./game_data")?;
+    fs::create_dir_all("./save_data")?;
+
+    let sdl_context = sdl3::init()?;
+    let video_subsystem = sdl_context.video()?;
+    let audio_subsystem = sdl_context.audio()?;
+    hle::audio_out::init_audio_out(&audio_subsystem);
+
+    let gamepad_subsystem = sdl_context.gamepad()?;
+    let active_gamepad = gamepad_subsystem
+        .gamepads()
+        .ok()
+        .and_then(|ids| ids.into_iter().next())
+        .and_then(|id| gamepad_subsystem.open(id).ok());
+    if let Some(ref gp) = active_gamepad {
+        println!("[libScePad] Connected controller: {}", gp.name().unwrap_or_default());
+    }
+
+    let mut window = video_subsystem
+        .window("ps5_emu - Vulkan 1.4 (RTX 4080 SUPER) [F1: HUD | F2: V-Sync | F11: Fullscreen]", 1280, 720)
+        .vulkan()
+        .resizable()
+        .position_centered()
+        .build()?;
+
+    let presenter = gpu::VulkanPresenter::new(&window)?;
+    hle::video_out::init_video_out(presenter);
+    if args[1] == "--demo" {
+        thread::spawn(|| {
+            run_guest_video_demo();
+        });
+    } else {
+        let binary_data = loader::load_ps5_executable(&args[1])?;
+        let elf = Elf::parse(&binary_data)?;
+
+        let base_addr: usize = if elf.header.e_type == goblin::elf::header::ET_DYN {
+            GUEST_BASE
+        } else {
+            0
+        };
+
+        for ph in &elf.program_headers {
+            if ph.p_type != PT_LOAD {
+                continue;
+            }
+
+            let seg_vaddr = base_addr + ph.p_vaddr as usize;
+            let map_start = align_down(seg_vaddr, PAGE_SIZE);
+            let map_end = align_up(seg_vaddr + ph.p_memsz as usize, PAGE_SIZE);
+            let map_len = map_end - map_start;
+
+            unsafe {
+                let mapped = libc::mmap(
+                    map_start as *mut libc::c_void,
+                    map_len,
+                    libc::PROT_READ | libc::PROT_WRITE,
+                    libc::MAP_PRIVATE | libc::MAP_ANONYMOUS | libc::MAP_FIXED_NOREPLACE,
+                    -1,
+                    0,
+                );
+
+                if mapped == libc::MAP_FAILED {
+                    panic!("mmap failed at {:#x}: {}", map_start, std::io::Error::last_os_error());
+                }
+
+                let file_offset = ph.p_offset as usize;
+                let file_size = ph.p_filesz as usize;
+                if file_size > 0 {
+                    ptr::copy_nonoverlapping(binary_data.as_ptr().add(file_offset), seg_vaddr as *mut u8, file_size);
+                }
+
+                let prot = elf_flags_to_prot(ph.p_flags) | libc::PROT_WRITE;
+                if libc::mprotect(mapped, map_len, prot) != 0 {
+                    panic!("mprotect failed: {}", std::io::Error::last_os_error());
+                }
+            }
+        }
+
+        let tls_base = unsafe {
+            let tls_mem = libc::mmap(
+                GUEST_TLS_ADDR as *mut libc::c_void,
+                GUEST_TLS_SIZE,
+                libc::PROT_READ | libc::PROT_WRITE,
+                libc::MAP_PRIVATE | libc::MAP_ANONYMOUS | libc::MAP_FIXED_NOREPLACE,
+                -1,
+                0,
+            );
+            if tls_mem == libc::MAP_FAILED {
+                panic!("Failed to allocate guest TLS block");
+            }
+
+            let mut tcb_addr = GUEST_TLS_ADDR;
+            if let Some(tls_ph) = elf.program_headers.iter().find(|ph| ph.p_type == PT_TLS) {
+                let memsz = align_up(tls_ph.p_memsz as usize, 16);
+                let filesz = tls_ph.p_filesz as usize;
+                let offset = tls_ph.p_offset as usize;
+                if filesz > 0 {
+                    ptr::copy_nonoverlapping(binary_data.as_ptr().add(offset), GUEST_TLS_ADDR as *mut u8, filesz);
+                }
+                tcb_addr = GUEST_TLS_ADDR + memsz;
+            }
+            *(tcb_addr as *mut usize) = tcb_addr;
+            tcb_addr
+        };
+
+        dynlib::link_sce_dynlib(&elf, &binary_data, base_addr);
+
+        let payload_args_ptr = unsafe {
+            let stack_mem = libc::mmap(
+                GUEST_STACK_ADDR as *mut libc::c_void,
+                GUEST_STACK_SIZE,
+                libc::PROT_READ | libc::PROT_WRITE,
+                libc::MAP_PRIVATE | libc::MAP_ANONYMOUS | libc::MAP_FIXED_NOREPLACE,
+                -1,
+                0,
+            );
+            if stack_mem == libc::MAP_FAILED {
+                panic!("Failed to allocate guest stack");
+            }
+
+            let stub_mem = libc::mmap(
+                syscall::GUEST_DLSYM_STUB_ADDR as *mut libc::c_void,
+                PAGE_SIZE,
+                libc::PROT_READ | libc::PROT_WRITE | libc::PROT_EXEC,
+                libc::MAP_PRIVATE | libc::MAP_ANONYMOUS | libc::MAP_FIXED_NOREPLACE,
+                -1,
+                0,
+            );
+            if stub_mem == libc::MAP_FAILED {
+                panic!("Failed to allocate guest dlsym stub");
+            }
+            let stub_bytes: [u8; 13] = [
+                0xb8, 0x4f, 0x02, 0x00, 0x00,
+                0x49, 0x89, 0xca,
+                0x90, 0x90,
+                0x0f, 0x05,
+                0xc3,
+            ];
+            ptr::copy_nonoverlapping(stub_bytes.as_ptr(), stub_mem as *mut u8, stub_bytes.len());
+
+            let args_addr = GUEST_STACK_ADDR + 0x1000;
+            let rwpipe_addr = args_addr + 0x100;
+            let rwpair_addr = args_addr + 0x110;
+            let payloadout_addr = args_addr + 0x120;
+
+            let args_words = args_addr as *mut usize;
+            *args_words.add(0) = syscall::GUEST_DLSYM_STUB_ADDR;
+            *args_words.add(1) = rwpipe_addr;
+            *args_words.add(2) = rwpair_addr;
+            *args_words.add(3) = 0;
+            *args_words.add(4) = 0;
+            *args_words.add(5) = payloadout_addr;
+            args_addr
+        };
+
+        let resolved_entry = base_addr + elf.entry as usize;
+        let stack_top = GUEST_STACK_ADDR + GUEST_STACK_SIZE - 0x108;
+
+        thread::spawn(move || {
+            syscall::install_guest_seccomp();
+            println!("Jumping to guest entry point {:#x} (TLS FS={:#x})...", resolved_entry, tls_base);
+
+            unsafe {
+                syscall::activate_guest_fs(tls_base);
+                asm!(
+                    "mov rsp, {stack}",
+                    "mov rdi, {pargs}",
+                    "xor rbp, rbp",
+                    "jmp {entry}",
+                    stack = in(reg) stack_top,
+                    pargs = in(reg) payload_args_ptr,
+                    entry = in(reg) resolved_entry,
+                    options(noreturn)
+                );
+            }
+        });
+    }
+
+    let mut is_fullscreen = false;
+    let mut event_pump = sdl_context.event_pump()?;
+    'running: loop {
+        for event in event_pump.poll_iter() {
+            match event {
+                Event::Quit { .. } => break 'running,
+                Event::KeyDown {
+                    keycode: Some(Keycode::F1 | Keycode::Tab),
+                    repeat: false,
+                    ..
+                } => {
+                    gpu::hud::toggle_hud();
+                }
+                Event::KeyDown {
+                    keycode: Some(Keycode::F2),
+                    repeat: false,
+                    ..
+                } => {
+                    hle::video_out::toggle_vsync();
+                }
+                Event::KeyDown {
+                    keycode: Some(Keycode::F11),
+                    repeat: false,
+                    ..
+                } => {
+                    is_fullscreen = !is_fullscreen;
+                    let _ = window.set_fullscreen(is_fullscreen);
+                }
+                Event::KeyDown {
+                    keycode: Some(Keycode::Return),
+                    keymod,
+                    repeat: false,
+                    ..
+                } if keymod.intersects(Mod::LALTMOD | Mod::RALTMOD) => {
+                    is_fullscreen = !is_fullscreen;
+                    let _ = window.set_fullscreen(is_fullscreen);
+                }
+                Event::Window {
+                    win_event: WindowEvent::Resized(w, h),
+                    ..
+                } => {
+                    if w > 0 && h > 0 {
+                        hle::video_out::on_window_resized(w as u32, h as u32);
+                    }
+                }
+                _ => {}
+            }
+        }
+
+        let keys: Vec<_> = event_pump
+            .keyboard_state()
+            .pressed_scancodes()
+            .filter_map(|sc| Keycode::from_scancode(sc, Mod::NOMOD, false))
+            .collect();
+        hle::pad::update_from_sdl(active_gamepad.as_ref(), &keys);
+
+        thread::sleep(Duration::from_millis(8));
+    }
+
+    Ok(())
+}
