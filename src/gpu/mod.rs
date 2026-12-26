@@ -23,14 +23,16 @@ static NEEDS_SWAPCHAIN_RECREATE: AtomicBool = AtomicBool::new(false);
 static SCREENSHOT_REQUESTED: AtomicBool = AtomicBool::new(false);
 
 #[repr(C, align(256))]
-struct AlignedShader([u32; 9]);
+struct AlignedShader([u32; 11]);
 
-static UI_VS_CODE: AlignedShader = AlignedShader([0x7E000200, 0xF80008CF, 0x03020100, 0xBF810000, 0, 0, 0, 0, 0]);
+static UI_VS_CODE: AlignedShader = AlignedShader([0x7E000200, 0xF80008CF, 0x03020100, 0xBF810000, 0, 0, 0, 0, 0, 0, 0]);
 static UI_PS_CODE: AlignedShader = AlignedShader([
     0x7E0002FF, 0x3F800000,
     0x7E0202FF, 0x3F800000,
     0x7E0402FF, 0x3F800000,
-    0x7E0602FF, 0x3F800000, 0xBF810000,
+    0x7E0602FF, 0x3F800000,
+    0xF800000F, 0x03020100,
+    0xBF810000,
 ]);
 
 struct SwapchainResources {
