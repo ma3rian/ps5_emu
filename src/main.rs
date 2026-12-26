@@ -226,6 +226,7 @@ fn run_graphical_title_picker(
     let mut editing_profile: Option<String> = None;
     let mut focus_dots = false;
     let mut scroll_offset: usize = 0;
+    let mut last_edge_scroll = std::time::Instant::now();
 
     loop {
         for event in event_pump.poll_iter() {
@@ -527,7 +528,19 @@ fn run_graphical_title_picker(
                         focus_dots = false;
                     } else if my >= btn_y && my <= btn_y + 46.0 && mx >= 68.0 + btn_w + 18.0 && mx <= 68.0 + btn_w + 72.0 {
                         focus_dots = true;
-                    } else if my >= 104.0 && my <= 320.0 && mx >= 64.0 && mx <= sw - 32.0 {
+                    } else if my >= 104.0 && my <= 320.0 && mx < 58.0 {
+                        if scroll_offset > 0 && last_edge_scroll.elapsed().as_millis() >= 180 {
+                            scroll_offset -= 1;
+                            selected = selected.min(scroll_offset + 4);
+                            last_edge_scroll = std::time::Instant::now();
+                        }
+                    } else if my >= 104.0 && my <= 320.0 && mx > sw - 58.0 {
+                        if scroll_offset + 5 < paths.len() && last_edge_scroll.elapsed().as_millis() >= 180 {
+                            scroll_offset += 1;
+                            selected = selected.max(scroll_offset);
+                            last_edge_scroll = std::time::Instant::now();
+                        }
+                    } else if my >= 104.0 && my <= 320.0 && mx >= 64.0 && mx <= sw - 58.0 {
                         let slot = ((mx - 64.0) / 184.0).floor() as usize;
                         let target_idx = scroll_offset + slot;
                         if target_idx < paths.len() && slot < 6 && target_idx != selected {
