@@ -506,10 +506,30 @@ fn run_graphical_title_picker(
                     is_fullscreen = !is_fullscreen;
                     let _ = window.set_fullscreen(is_fullscreen);
                 }
-                Event::MouseMotion { y, .. } => {
-                    let row_idx = ((y - 176.0) / 46.0).floor() as isize;
-                    if row_idx >= 0 && (row_idx as usize) < paths.len() {
-                        selected = row_idx as usize;
+                Event::MouseMotion { x, y, .. } => {
+                    let (_win_w, win_h) = window.size();
+                    let btn_y = (win_h as f32) - 153.0;
+                    let is_save_mgr = items.get(selected).map(|(t, _)| t.contains("SAVEDATA")).unwrap_or(false);
+                    let btn_w = if is_save_mgr { 230.0 } else { 190.0 };
+
+                    if y >= btn_y && y <= btn_y + 46.0 && x >= 68.0 && x <= 68.0 + btn_w {
+                        focus_dots = false;
+                    } else if y >= btn_y && y <= btn_y + 46.0 && x >= 68.0 + btn_w + 18.0 && x <= 68.0 + btn_w + 72.0 {
+                        focus_dots = true;
+                    } else {
+                        let start_idx = selected.saturating_sub(1);
+                        let mut cur_x = 64.0f32;
+                        for idx in start_idx..paths.len().min(start_idx + 6) {
+                            let is_sel = idx == selected;
+                            let size = if is_sel { 216.0 } else { 152.0 };
+                            let ty = if is_sel { 104.0 } else { 122.0 };
+                            if x >= cur_x && x <= cur_x + size && y >= ty && y <= ty + size {
+                                selected = idx;
+                                focus_dots = false;
+                                break;
+                            }
+                            cur_x += size + 22.0;
+                        }
                     }
                 }
                 Event::MouseButtonDown {
