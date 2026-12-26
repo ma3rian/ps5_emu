@@ -7,6 +7,7 @@ mod syscall;
 use goblin::elf::{program_header::*, Elf};
 use sdl3::event::{Event, WindowEvent};
 use sdl3::keyboard::{Keycode, Mod};
+use sdl3::mouse::MouseButton;
 use std::arch::asm;
 use std::env;
 use std::fs;
@@ -88,16 +89,124 @@ fn run_guest_video_demo() {
         }
     }
 }
+fn run_graphical_title_picker(
+    event_pump: &mut sdl3::EventPump,
+    window: &mut sdl3::video::Window,
+    search_dir: Option<&Path>,
+) -> Option<String> {
+    let _ = fs::create_dir_all("./games");
+    let candidates = if let Some(dir) = search_dir {
+        loader::scan_ps5_binaries(&[dir])
+    } else {
+        loader::scan_ps5_binaries(&[Path::new("."), Path::new("./games")])
+    };
 
+    let mut items: Vec<(String, String)> = Vec::new();
+    let mut paths: Vec<String> = Vec::new();
+
+    items.push((
+        "BUILT-IN SOFTWARE FRAMEBUFFER DEMO".to_string(),
+        "[DEMO] 1280X720".to_string(),
+    ));
+    paths.push("--demo".to_string());
+
+    for path in &candidates {
+        let name = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("unknown")
+            .to_string();
+        let ext = path
+            .extension()
+            .and_then(|e| e.to_str())
+            .unwrap_or("BIN")
+            .to_ascii_uppercase();
+        let kb = fs::metadata(path).map(|m| m.len() / 1024).unwrap_or(0);
+        items.push((name, format!("[{}] {} KB", ext, kb)));
+        paths.push(path.to_string_lossy().into_owned());
+    }
+
+    let mut selected: usize = if paths.len() > 1 { 1 } else { 0 };
+    let mut is_fullscreen = false;
+
+    loop {
+        for event in event_pump.poll_iter() {
+            match event {
+                Event::Quit { .. } => return None,
+                Event::KeyDown {
+                    keycode: Some(Keycode::Escape),
+                    ..
+                } => return None,
+                Event::KeyDown {
+                    keycode: Some(Keycode::Up | Keycode::W),
+                    ..
+                } => {
+                    selected = if selected == 0 { paths.len() - 1 } else { selected - 1 };
+                }
+                Event::KeyDown {
+                    keycode: Some(Keycode::Down | Keycode::S),
+                    ..
+                } => {
+                    selected = (selected + 1) % paths.len();
+                }
+                Event::KeyDown {
+                    keycode: Some(Keycode::Return | Keycode::Space),
+                    keymod,
+                    ..
+                } if !keymod.intersects(Mod::LALTMOD | Mod::RALTMOD) => {
+                    return Some(paths[selected].clone());
+                }
+                Event::KeyDown {
+                    keycode: Some(Keycode::F11),
+                    repeat: false,
+                    ..
+                } => {
+                    is_fullscreen = !is_fullscreen;
+                    let _ = window.set_fullscreen(is_fullscreen);
+                }
+                Event::KeyDown {
+                    keycode: Some(Keycode::Return),
+                    keymod,
+                    repeat: false,
+                    ..
+                } if keymod.intersects(Mod::LALTMOD | Mod::RALTMOD) => {
+                    is_fullscreen = !is_fullscreen;
+                    let _ = window.set_fullscreen(is_fullscreen);
+                }
+                Event::MouseMotion { y, .. } => {
+                    let row_idx = ((y - 176.0) / 46.0).floor() as isize;
+                    if row_idx >= 0 && (row_idx as usize) < paths.len() {
+                        selected = row_idx as usize;
+                    }
+                }
+                Event::MouseButtonDown {
+                    mouse_btn: MouseButton::Left,
+                    y,
+                    ..
+                } => {
+                    let row_idx = ((y - 176.0) / 46.0).floor() as isize;
+                    if row_idx >= 0 && (row_idx as usize) < paths.len() {
+                        return Some(paths[row_idx as usize].clone());
+                    }
+                }
+                Event::Window {
+                    win_event: WindowEvent::Resized(w, h),
+                    ..
+                } => {
+                    if w > 0 && h > 0 {
+                        hle::video_out::on_window_resized(w as u32, h as u32);
+                    }
+                }
+                _ => {}
+            }
+        }
+
+        hle::video_out::render_launcher_frame(&items, selected);
+        thread::sleep(Duration::from_millis(16));
+    }
+}
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<String> = env::args().collect();
-    let target_arg = if args.len() < 2 {
-        loader::interactive_pick_binary(None)?
-    } else if Path::new(&args[1]).is_dir() {
-        loader::interactive_pick_binary(Some(Path::new(&args[1])))?
-    } else {
-        args[1].clone()
-    };
 
     fs::create_dir_all("./game_data")?;
     fs::create_dir_all("./save_data")?;
@@ -117,12 +226,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         println!("[libScePad] Connected controller: {}", gp.name().unwrap_or_default());
     }
 
-    let title = format!(
-        "ps5_emu - {} - Vulkan 1.4 (RTX 4080 SUPER) [F1: HUD | F2: V-Sync | F11: Fullscreen]",
-        target_arg
-    );
     let mut window = video_subsystem
-        .window(&title, 1280, 720)
+        .window("ps5_emu - Vulkan 1.4 (RTX 4080 SUPER) [F1: HUD | F2: V-Sync | F11: Fullscreen]", 1280, 720)
         .vulkan()
         .resizable()
         .position_centered()
@@ -130,6 +235,29 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let presenter = gpu::VulkanPresenter::new(&window)?;
     hle::video_out::init_video_out(presenter);
+
+    let mut event_pump = sdl_context.event_pump()?;
+
+    let target_arg = if args.len() >= 2 && args[1] == "--cli" {
+        loader::interactive_pick_binary(None)?
+    } else if args.len() < 2 {
+        match run_graphical_title_picker(&mut event_pump, &mut window, None) {
+            Some(selected) => selected,
+            None => return Ok(()),
+        }
+    } else if Path::new(&args[1]).is_dir() {
+        match run_graphical_title_picker(&mut event_pump, &mut window, Some(Path::new(&args[1]))) {
+            Some(selected) => selected,
+            None => return Ok(()),
+        }
+    } else {
+        args[1].clone()
+    };
+
+    window.set_title(&format!(
+        "ps5_emu - {} - Vulkan 1.4 (RTX 4080 SUPER) [F1: HUD | F2: V-Sync | F11: Fullscreen]",
+        target_arg
+    ))?;
     if target_arg == "--demo" {
         thread::spawn(|| {
             run_guest_video_demo();
@@ -209,7 +337,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         };
 
         dynlib::link_sce_dynlib(&elf, &binary_data, base_addr);
-
         let payload_args_ptr = unsafe {
             let stack_mem = libc::mmap(
                 GUEST_STACK_ADDR as *mut libc::c_void,
@@ -282,7 +409,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     let mut is_fullscreen = false;
-    let mut event_pump = sdl_context.event_pump()?;
     'running: loop {
         for event in event_pump.poll_iter() {
             match event {
