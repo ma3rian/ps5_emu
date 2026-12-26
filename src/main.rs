@@ -218,6 +218,17 @@ fn run_graphical_title_picker(
                 Event::Quit { .. } => unsafe { libc::_exit(0); },
                 Event::KeyDown {
                     keycode: Some(Keycode::Escape),
+                    repeat: false,
+                    ..
+                }
+                | Event::GamepadButtonDown {
+                    button: Button::Guide,
+                    ..
+                } => {
+                    return_to_main_menu();
+                }
+                Event::KeyDown {
+                    keycode: Some(Keycode::Escape),
                     ..
                 }
                 | Event::GamepadButtonDown {
@@ -352,6 +363,19 @@ fn run_graphical_title_picker(
         thread::sleep(Duration::from_millis(16));
     }
 }
+fn return_to_main_menu() -> ! {
+    println!("[Launcher] Returning to PlayStation 5 System Launcher...");
+    if let Ok(exe) = std::env::current_exe() {
+        if let Ok(c_exe) = std::ffi::CString::new(exe.to_string_lossy().as_bytes()) {
+            let argv: [*const libc::c_char; 2] = [c_exe.as_ptr(), std::ptr::null()];
+            unsafe {
+                libc::execv(c_exe.as_ptr(), argv.as_ptr());
+            }
+        }
+    }
+    unsafe { libc::_exit(0); }
+}
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<String> = env::args().collect();
 
