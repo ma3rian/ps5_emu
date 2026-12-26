@@ -121,6 +121,9 @@ pub fn build_launcher_ui_vertices(
     selected_idx: usize,
     scroll_pos: f32,
     focus_dots: bool,
+    menu_open: bool,
+    menu_idx: usize,
+    menu_items: &[(String, String)],
 ) -> Vec<f32> {
     let screen_w = 1280.0f32;
     let screen_h = 720.0f32;
@@ -171,8 +174,14 @@ pub fn build_launcher_ui_vertices(
     let mm = (secs / 60) % 60;
     let user_name = crate::hle::net::current_profile_name();
     let clock_str = format!("{}  |  {:02}:{:02}", user_name, hh, mm);
-    let clock_x = (screen_w - (clock_str.len() as f32) * 14.0 - 48.0).max(580.0);
+    let clock_x = (screen_w - (clock_str.len() as f32) * 14.0 - 156.0).max(560.0);
     draw_ps5_text(&mut verts, screen_w, screen_h, clock_x, 36.0, 1.65, &clock_str, [0.88, 0.93, 1.0, 1.0]);
+
+    let sys_x = screen_w - 132.0;
+    let sys_bg = if menu_open { [0.95, 0.98, 1.0, 1.0] } else { [0.12, 0.22, 0.40, 0.92] };
+    let sys_fg = if menu_open { [0.03, 0.07, 0.18, 1.0] } else { [0.95, 0.98, 1.0, 1.0] };
+    push_rect(&mut verts, screen_w, screen_h, sys_x, 26.0, 92.0, 34.0, sys_bg);
+    draw_ps5_text(&mut verts, screen_w, screen_h, sys_x + 14.0, 35.0, 1.55, "MENU", sys_fg);
 
     let base_x = 64.0;
     let base_y = 104.0;
@@ -277,9 +286,42 @@ pub fn build_launcher_ui_vertices(
         68.0,
         bar_y + 4.0,
         1.45,
-        "[ENTER/CLICK]: PLAY   [RIGHT-CLICK RECENT]: CLEAR   [E]: RENAME   [F11]: FULLSCREEN",
+        "[ENTER/CLICK]: PLAY   [ESC / MENU]: SYSTEM OPTIONS & QUIT   [E]: RENAME   [F11]: FULLSCREEN",
         [0.72, 0.84, 0.98, 1.0],
     );
+
+    if menu_open {
+        let dx = 720.0;
+        let dy = 72.0;
+        let dw = 520.0;
+        let dh = 520.0;
+        push_rect(&mut verts, screen_w, screen_h, dx - 4.0, dy - 4.0, dw + 8.0, dh + 8.0, [0.25, 0.75, 1.0, 0.75]);
+        push_rect(&mut verts, screen_w, screen_h, dx, dy, dw, dh, [0.03, 0.07, 0.16, 0.97]);
+        draw_ps5_text(&mut verts, screen_w, screen_h, dx + 24.0, dy + 20.0, 1.85, "PS5 SYSTEM & EMULATOR OPTIONS", [0.45, 0.88, 1.0, 1.0]);
+        push_rect(&mut verts, screen_w, screen_h, dx + 24.0, dy + 50.0, dw - 48.0, 2.0, [0.22, 0.42, 0.70, 0.80]);
+
+        for (i, (opt_label, opt_val)) in menu_items.iter().enumerate() {
+            let ry = dy + 66.0 + (i as f32) * 56.0;
+            let is_sel = i == menu_idx;
+            let is_quit = opt_label.contains("QUIT");
+            if is_sel {
+                let hi_bg = if is_quit { [0.85, 0.22, 0.28, 0.95] } else { [0.95, 0.98, 1.0, 1.0] };
+                push_rect(&mut verts, screen_w, screen_h, dx + 18.0, ry, dw - 36.0, 46.0, hi_bg);
+            } else {
+                push_rect(&mut verts, screen_w, screen_h, dx + 18.0, ry, dw - 36.0, 46.0, [0.07, 0.13, 0.26, 0.85]);
+            }
+            let fg = if is_sel && !is_quit {
+                [0.03, 0.07, 0.18, 1.0]
+            } else if is_quit {
+                [1.0, 0.85, 0.85, 1.0]
+            } else {
+                [0.95, 0.98, 1.0, 1.0]
+            };
+            let val_fg = if is_sel && !is_quit { [0.08, 0.35, 0.72, 1.0] } else { [0.45, 0.88, 1.0, 1.0] };
+            draw_ps5_text(&mut verts, screen_w, screen_h, dx + 32.0, ry + 14.0, 1.5, opt_label, fg);
+            draw_ps5_text(&mut verts, screen_w, screen_h, dx + dw - 175.0, ry + 14.0, 1.45, opt_val, val_fg);
+        }
+    }
 
     verts
 }

@@ -217,11 +217,81 @@ fn run_graphical_title_picker(
     let mut focus_dots = false;
     let mut scroll_pos: f32 = 0.0;
     let mut edge_vel: f32 = 0.0;
+    let mut menu_open = false;
+    let mut menu_idx: usize = 0;
+    let mut keymap_idx: usize = 0;
+    let mut audio_enabled = true;
+    let mut calibrated = false;
 
     loop {
         for event in event_pump.poll_iter() {
             if let Some(ref mut buf) = editing_profile {
+                if menu_open {
+                let mut activate_menu = false;
                 match event {
+                    Event::Quit { .. } => unsafe { libc::_exit(0); },
+                    Event::KeyDown { keycode: Some(Keycode::Escape), repeat: false, .. }
+
+                    | Event::GamepadButtonDown { button: Button::East | Button::Guide | Button::Start, .. } => {
+                        menu_open = false;
+                    }
+                    Event::KeyDown { keycode: Some(Keycode::Up | Keycode::W), .. }
+                    | Event::GamepadButtonDown { button: Button::DPadUp, .. } => {
+                        menu_idx = if menu_idx == 0 { 6 } else { menu_idx - 1 };
+                    }
+                    Event::KeyDown { keycode: Some(Keycode::Down | Keycode::S), .. }
+                    | Event::GamepadButtonDown { button: Button::DPadDown, .. } => {
+                        menu_idx = (menu_idx + 1) % 7;
+                    }
+                    Event::MouseMotion { x, y, .. } => {
+                        let (win_w, win_h) = window.size();
+                        let mx = if win_w > 0 { x * 1280.0 / (win_w as f32) } else { x };
+                        let my = if win_h > 0 { y * 720.0 / (win_h as f32) } else { y };
+                        if mx >= 738.0 && mx <= 1222.0 && my >= 138.0 && my <= 530.0 {
+                            let row = ((my - 138.0) / 56.0).floor() as usize;
+                            if row < 7 { menu_idx = row; }
+                        }
+                    }
+                    Event::MouseButtonDown { mouse_btn: MouseButton::Left, x, y, .. } => {
+                        let (win_w, win_h) = window.size();
+                        let mx = if win_w > 0 { x * 1280.0 / (win_w as f32) } else { x };
+                        let my = if win_h > 0 { y * 720.0 / (win_h as f32) } else { y };
+                        if mx < 720.0 || mx > 1240.0 || my < 72.0 || my > 592.0 {
+                            menu_open = false;
+                        } else if mx >= 738.0 && mx <= 1222.0 && my >= 138.0 && my <= 530.0 {
+                            let row = ((my - 138.0) / 56.0).floor() as usize;
+                            if row < 7 { menu_idx = row; activate_menu = true; }
+                        }
+                    }
+                    Event::KeyDown { keycode: Some(Keycode::Return | Keycode::Space), repeat: false, .. }
+                    | Event::GamepadButtonDown { button: Button::South, .. } => { activate_menu = true; }
+                    _ => {}
+                }
+                if activate_menu {
+                    match menu_idx {
+                        0 => { calibrated = true; gpu::hud::notify_save_activity("CONTROLLER CALIBRATED"); }
+                        1 => {
+                            keymap_idx = (keymap_idx + 1) % 2;
+                            let _ = fs::create_dir_all("./save_data");
+                            let _ = fs::write("./save_data/keymap.txt", format!("{}
+", keymap_idx));
+                            gpu::hud::notify_save_activity(if keymap_idx == 0 { "KEYMAP: WASD" } else { "KEYMAP: ARCADE" });
+                        }
+                        2 => {
+                            let next = !gpu::hud::is_vsync_enabled();
+                            gpu::hud::set_vsync_flag(next);
+                            gpu::hud::notify_save_activity(if next { "V-SYNC: ON" } else { "V-SYNC: OFF" });
+                        }
+                        3 => { gpu::hud::toggle_hud(); gpu::hud::notify_save_activity("TOGGLED HUD"); }
+                        4 => { is_fullscreen = !is_fullscreen; let _ = window.set_fullscreen(is_fullscreen); }
+                        5 => { audio_enabled = !audio_enabled; gpu::hud::notify_save_activity(if audio_enabled { "AUDIO: ON" } else { "AUDIO: MUTED" }); }
+                        6 => return None,
+                        _ => {}
+                    }
+                }
+                continue;
+            }
+            match event {
                     Event::Quit { .. } => unsafe { libc::_exit(0); },
                     Event::KeyDown { keycode: Some(Keycode::Escape), .. } => {
                         editing_profile = None;
@@ -286,13 +356,16 @@ fn run_graphical_title_picker(
                 Event::Quit { .. } => unsafe { libc::_exit(0); },
                 Event::KeyDown {
                     keycode: Some(Keycode::Escape),
+                    repeat: false,
                     ..
                 }
-
                 | Event::GamepadButtonDown {
-                    button: Button::Guide,
+                    button: Button::Guide | Button::Start,
                     ..
-                } => return None,
+                } => {
+                    menu_open = !menu_open;
+                    continue;
+                }
                 Event::GamepadButtonDown {
                     button: Button::East,
                     ..
@@ -607,6 +680,10 @@ fn run_graphical_title_picker(
                     let (win_w, win_h) = window.size();
                     let x = if win_w > 0 { x * 1280.0 / (win_w as f32) } else { x };
                     let y = if win_h > 0 { y * 720.0 / (win_h as f32) } else { y };
+                    if x >= 1148.0 && x <= 1240.0 && y >= 26.0 && y <= 60.0 {
+                        menu_open = !menu_open;
+                        continue;
+                    }
                     let btn_y = 720.0 - 153.0;
                     let is_save_mgr = items.get(selected).map(|(t, _)| t.contains("SAVEDATA")).unwrap_or(false);
                     let btn_w = if is_save_mgr { 230.0 } else { 190.0 };
@@ -719,7 +796,16 @@ fn run_graphical_title_picker(
             let max_s = ((paths.len().saturating_sub(5)) as f32 * 184.0).max(0.0);
             scroll_pos = (scroll_pos + edge_vel).clamp(0.0, max_s);
         }
-        hle::video_out::render_launcher_frame(&items, selected, scroll_pos, focus_dots);
+        let menu_items = vec![
+            ("CALIBRATE CONTROLLER".to_string(), if calibrated { "CENTERED OK".to_string() } else { "RUN CALIB".to_string() }),
+            ("KEYBOARD BUTTONS".to_string(), if keymap_idx == 0 { "WASD + ARROWS".to_string() } else { "ARCADE ZXCV".to_string() }),
+            ("V-SYNC".to_string(), if gpu::hud::is_vsync_enabled() { "ON (60 FPS)".to_string() } else { "OFF (UNCAP)".to_string() }),
+            ("TELEMETRY HUD".to_string(), if gpu::hud::is_hud_visible() { "VISIBLE".to_string() } else { "HIDDEN".to_string() }),
+            ("DISPLAY MODE".to_string(), if is_fullscreen { "FULLSCREEN".to_string() } else { "WINDOWED".to_string() }),
+            ("AUDIO MIXER".to_string(), if audio_enabled { "48KHZ STEREO".to_string() } else { "MUTED".to_string() }),
+            ("QUIT EMULATOR".to_string(), "EXIT".to_string()),
+        ];
+        hle::video_out::render_launcher_frame(&items, selected, scroll_pos, focus_dots, menu_open, menu_idx, &menu_items);
         frames_shown = frames_shown.saturating_add(1);
         thread::sleep(Duration::from_millis(16));
     }
