@@ -148,6 +148,21 @@ extern "C" fn sigsys_handler(_sig: libc::c_int, info: *mut libc::siginfo_t, ucon
     }
 }
 
+#[cfg(target_os = "windows")]
+pub unsafe fn set_fs_base(_addr: usize) {}
+
+#[cfg(target_os = "windows")]
+pub unsafe fn get_fs_base() -> usize { 0 }
+
+#[cfg(target_os = "windows")]
+pub fn install_guest_seccomp() {
+    if !SECCOMP_INSTALLED.swap(true, Ordering::SeqCst) {
+        unsafe { win_sys::install_windows_veh(); }
+        println!("[VEH] Installed Windows Vectored Exception Handler for raw PS5 syscalls");
+    }
+}
+
+#[cfg(unix)]
 pub fn install_guest_seccomp() {
     if SECCOMP_INSTALLED.swap(true, Ordering::SeqCst) {
         return;
@@ -263,8 +278,9 @@ mod win_sys {
                     ctx.eflags &= !1;
                 }
                 591 => {
-                    if let Ok(sym) = CStr::from_ptr(arg2 as *const c_char).to_str() {
-                        if let Some(addr) = global_registry().lock().unwrap().get(sym).copied() {
+                    if arg2 != 0 && arg3 != 0 {
+                        if let Ok(sym) = CStr::from_ptr(arg2 as *const c_char).to_str() {
+                            let addr = global_registry().resolve(sym);
                             *(arg3 as *mut usize) = addr;
                             ctx.rax = 0;
                             ctx.eflags &= !1;

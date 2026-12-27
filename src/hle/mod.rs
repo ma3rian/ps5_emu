@@ -128,9 +128,8 @@ extern "C" fn sce_kernel_get_process_time(out_time: *mut u64) -> i32 {
     let _guard = HostFsGuard::enter();
     if !out_time.is_null() {
         unsafe {
-            let mut ts: libc::timespec = std::mem::zeroed();
-            libc::clock_gettime(libc::CLOCK_MONOTONIC, &mut ts);
-            *out_time = (ts.tv_sec as u64) * 1_000_000 + (ts.tv_nsec as u64) / 1_000;
+            static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+            *out_time = START.get_or_init(std::time::Instant::now).elapsed().as_micros() as u64;
         }
     }
     0

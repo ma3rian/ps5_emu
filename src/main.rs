@@ -1,3 +1,5 @@
+#[cfg(target_os = "windows")]
+pub mod win32_shim;
 mod dynlib;
 mod gpu;
 mod hle;
@@ -149,6 +151,9 @@ fn align_up(addr: usize, align: usize) -> usize {
     (addr + align - 1) & !(align - 1)
 }
 
+#[cfg(target_os = "windows")]
+fn elf_flags_to_prot(_p_flags: u32) -> i32 { 0 }
+#[cfg(unix)]
 fn elf_flags_to_prot(p_flags: u32) -> i32 {
     let mut prot = 0;
     if p_flags & PF_R != 0 {
@@ -1320,18 +1325,24 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let map_len = map_end - map_start;
 
             unsafe {
-                let mapped = libc::mmap(
-                    map_start as *mut libc::c_void,
-                    map_len,
-                    libc::PROT_READ | libc::PROT_WRITE,
-                    libc::MAP_PRIVATE | libc::MAP_ANONYMOUS | libc::MAP_FIXED_NOREPLACE,
-                    -1,
-                    0,
-                );
-
-                if mapped == libc::MAP_FAILED {
-                    panic!("mmap failed at {:#x}: {}", map_start, std::io::Error::last_os_error());
-                }
+                #[cfg(unix)]
+                let mapped = {
+                    let p = libc::mmap(
+                        map_start as *mut libc::c_void,
+                        map_len,
+                        libc::PROT_READ | libc::PROT_WRITE,
+                        libc::MAP_PRIVATE | libc::MAP_ANONYMOUS | libc::MAP_FIXED_NOREPLACE,
+                        -1,
+                        0,
+                    );
+                    if p == libc::MAP_FAILED {
+                        panic!("mmap failed at {:#x}: {}", map_start, std::io::Error::last_os_error());
+                    }
+                    p
+                };
+                #[cfg(target_os = "windows")]
+                let mapped = win32_shim::win_alloc_fixed(map_start, map_len, true)
+                    .unwrap_or_else(|| panic!("VirtualAlloc failed at {:#x}", map_start));
 
                 let file_offset = ph.p_offset as usize;
                 let file_size = ph.p_filesz as usize;
@@ -1349,19 +1360,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
         let tls_base = unsafe {
             #[cfg(unix)]
-            let tls_mem = libc::mmap(
-                GUEST_TLS_ADDR as *mut libc::c_void,
-                GUEST_TLS_SIZE,
-                libc::PROT_READ | libc::PROT_WRITE,
-                libc::MAP_PRIVATE | libc::MAP_ANONYMOUS | libc::MAP_FIXED_NOREPLACE,
-                -1,
-                0,
-            );
-            if tls_mem == libc::MAP_FAILED {
-                panic!("Failed to allocate guest TLS block");
+            {
+                let tls_mem = libc::mmap(GUEST_TLS_ADDR as *mut libc::c_void, GUEST_TLS_SIZE, libc::PROT_READ | libc::PROT_WRITE, libc::MAP_PRIVATE | libc::MAP_ANONYMOUS | libc::MAP_FIXED_NOREPLACE, -1, 0);
+                if tls_mem == libc::MAP_FAILED { panic!("Failed to allocate guest TLS block"); }
             }
             #[cfg(target_os = "windows")]
-            let tls_mem = win32_shim::win_alloc_fixed(GUEST_TLS_ADDR, 0x100000, false).unwrap_or(std::ptr::null_mut());
+            if win32_shim::win_alloc_fixed(GUEST_TLS_ADDR, GUEST_TLS_SIZE, false).is_none() { panic!("Failed to allocate guest TLS block"); }
 
             let mut tcb_addr = GUEST_TLS_ADDR;
             if let Some(tls_ph) = elf.program_headers.iter().find(|ph| ph.p_type == PT_TLS) {
@@ -1380,34 +1384,21 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         dynlib::link_sce_dynlib(&elf, &binary_data, base_addr);
         let payload_args_ptr = unsafe {
             #[cfg(unix)]
-            let stack_mem = libc::mmap(
-                GUEST_STACK_ADDR as *mut libc::c_void,
-                GUEST_STACK_SIZE,
-                libc::PROT_READ | libc::PROT_WRITE,
-                libc::MAP_PRIVATE | libc::MAP_ANONYMOUS | libc::MAP_FIXED_NOREPLACE,
-                -1,
-                0,
-            );
-            if stack_mem == libc::MAP_FAILED {
-                panic!("Failed to allocate guest stack");
+            {
+                let stack_mem = libc::mmap(GUEST_STACK_ADDR as *mut libc::c_void, GUEST_STACK_SIZE, libc::PROT_READ | libc::PROT_WRITE, libc::MAP_PRIVATE | libc::MAP_ANONYMOUS | libc::MAP_FIXED_NOREPLACE, -1, 0);
+                if stack_mem == libc::MAP_FAILED { panic!("Failed to allocate guest stack"); }
             }
             #[cfg(target_os = "windows")]
-            let stack_mem = win32_shim::win_alloc_fixed(GUEST_STACK_ADDR, 0x100000, false).unwrap_or(std::ptr::null_mut());
+            if win32_shim::win_alloc_fixed(GUEST_STACK_ADDR, GUEST_STACK_SIZE, false).is_none() { panic!("Failed to allocate guest stack"); }
 
             #[cfg(unix)]
-            let stub_mem = libc::mmap(
-                syscall::GUEST_DLSYM_STUB_ADDR as *mut libc::c_void,
-                PAGE_SIZE,
-                libc::PROT_READ | libc::PROT_WRITE | libc::PROT_EXEC,
-                libc::MAP_PRIVATE | libc::MAP_ANONYMOUS | libc::MAP_FIXED_NOREPLACE,
-                -1,
-                0,
-            );
-            if stub_mem == libc::MAP_FAILED {
-                panic!("Failed to allocate guest dlsym stub");
-            }
+            let stub_mem = {
+                let p = libc::mmap(syscall::GUEST_DLSYM_STUB_ADDR as *mut libc::c_void, PAGE_SIZE, libc::PROT_READ | libc::PROT_WRITE | libc::PROT_EXEC, libc::MAP_PRIVATE | libc::MAP_ANONYMOUS | libc::MAP_FIXED_NOREPLACE, -1, 0);
+                if p == libc::MAP_FAILED { panic!("Failed to allocate guest dlsym stub"); }
+                p
+            };
             #[cfg(target_os = "windows")]
-            let stub_mem = win32_shim::win_alloc_fixed(syscall::GUEST_DLSYM_STUB_ADDR, 0x100000, true).unwrap_or(std::ptr::null_mut());
+            let stub_mem = win32_shim::win_alloc_fixed(syscall::GUEST_DLSYM_STUB_ADDR, PAGE_SIZE, true).expect("Failed to allocate guest dlsym stub");
             let stub_bytes: [u8; 13] = [
                 0xb8, 0x4f, 0x02, 0x00, 0x00,
                 0x49, 0x89, 0xca,
