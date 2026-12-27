@@ -103,7 +103,7 @@ extern "C" fn hle_printf(fmt: *const std::os::raw::c_char, a1: usize, a2: usize,
 extern "C" fn hle_exit(code: i32) -> ! {
     let _guard = HostFsGuard::enter();
     println!("\n[PS5 CRT] exit({}) called by payload.", code);
-    unsafe { std::process::exit(code) }
+    std::process::exit(code)
 }
 
 extern "C" fn sce_kernel_debug_out_text(_channel: i32, text: *const std::os::raw::c_char) -> i32 {

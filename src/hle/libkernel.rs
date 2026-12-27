@@ -59,7 +59,7 @@ extern "C" fn sce_kernel_allocate_direct_memory(
 #[cfg(unix)]
 mod unix_lk {
     use super::*;
-extern "C" fn sce_kernel_map_direct_memory(
+pub extern "C" fn sce_kernel_map_direct_memory(
     addr: *mut *mut std::ffi::c_void,
     len: usize,
     prot: i32,
@@ -98,7 +98,7 @@ extern "C" fn sce_kernel_map_direct_memory(
     0
 }
 
-extern "C" fn sce_kernel_open(path: *const std::os::raw::c_char, flags: i32, mode: u32) -> i32 {
+pub extern "C" fn sce_kernel_open(path: *const std::os::raw::c_char, flags: i32, mode: u32) -> i32 {
     let _guard = HostFsGuard::enter();
     let Some(host_path) = translate_ps5_path(path) else {
         return -2147352574;
@@ -131,26 +131,26 @@ extern "C" fn sce_kernel_open(path: *const std::os::raw::c_char, flags: i32, mod
     }
 }
 
-extern "C" fn sce_kernel_read(fd: i32, buf: *mut std::ffi::c_void, nbytes: usize) -> isize {
+pub extern "C" fn sce_kernel_read(fd: i32, buf: *mut std::ffi::c_void, nbytes: usize) -> isize {
     let _guard = HostFsGuard::enter();
     unsafe { libc::read(fd, buf, nbytes) }
 }
 
-extern "C" fn sce_kernel_write(fd: i32, buf: *const std::ffi::c_void, nbytes: usize) -> isize {
+pub extern "C" fn sce_kernel_write(fd: i32, buf: *const std::ffi::c_void, nbytes: usize) -> isize {
     let _guard = HostFsGuard::enter();
     unsafe { libc::write(fd, buf, nbytes) }
 }
 
-extern "C" fn sce_kernel_lseek(fd: i32, offset: i64, whence: i32) -> i64 {
+pub extern "C" fn sce_kernel_lseek(fd: i32, offset: i64, whence: i32) -> i64 {
     let _guard = HostFsGuard::enter();
     unsafe { libc::lseek(fd, offset, whence) }
 }
 
-extern "C" fn sce_kernel_close(fd: i32) -> i32 {
+pub extern "C" fn sce_kernel_close(fd: i32) -> i32 {
     let _guard = HostFsGuard::enter();
     unsafe { libc::close(fd) }
 }
-extern "C" fn sce_kernel_create_event_flag(
+pub extern "C" fn sce_kernel_create_event_flag(
     ef_out: *mut i32,
     _name: *const std::os::raw::c_char,
     _attr: u32,
@@ -170,7 +170,7 @@ extern "C" fn sce_kernel_create_event_flag(
     0
 }
 
-extern "C" fn sce_kernel_set_event_flag(ef: i32, bit_pattern: u64) -> i32 {
+pub extern "C" fn sce_kernel_set_event_flag(ef: i32, bit_pattern: u64) -> i32 {
     let _guard = HostFsGuard::enter();
     if let Ok(map) = event_flags().lock() {
         if let Some((lock, cvar)) = map.get(&ef) {
@@ -184,7 +184,7 @@ extern "C" fn sce_kernel_set_event_flag(ef: i32, bit_pattern: u64) -> i32 {
     -2147352574
 }
 
-extern "C" fn sce_kernel_poll_event_flag(
+pub extern "C" fn sce_kernel_poll_event_flag(
     ef: i32,
     bit_pattern: u64,
     wait_mode: u32,
@@ -219,7 +219,7 @@ extern "C" fn sce_kernel_poll_event_flag(
     -2147352574
 }
 
-extern "C" fn sce_kernel_wait_event_flag(
+pub extern "C" fn sce_kernel_wait_event_flag(
     ef: i32,
     bit_pattern: u64,
     wait_mode: u32,
@@ -246,7 +246,7 @@ extern "C" fn sce_kernel_wait_event_flag(
     }
 }
 
-extern "C" fn sce_kernel_create_sema(
+pub extern "C" fn sce_kernel_create_sema(
     sema_out: *mut i32,
     _name: *const std::os::raw::c_char,
     _attr: u32,
@@ -276,7 +276,7 @@ extern "C" fn sce_kernel_create_sema(
     0
 }
 
-extern "C" fn sce_kernel_signal_sema(sema: i32, signal_count: i32) -> i32 {
+pub extern "C" fn sce_kernel_signal_sema(sema: i32, signal_count: i32) -> i32 {
     let _guard = HostFsGuard::enter();
     if let Ok(map) = semaphores().lock() {
         if let Some((lock, cvar)) = map.get(&sema) {
@@ -290,7 +290,7 @@ extern "C" fn sce_kernel_signal_sema(sema: i32, signal_count: i32) -> i32 {
     -2147352574
 }
 
-extern "C" fn sce_kernel_wait_sema(sema: i32, need_count: i32, timeout_us: *mut u32) -> i32 {
+pub extern "C" fn sce_kernel_wait_sema(sema: i32, need_count: i32, timeout_us: *mut u32) -> i32 {
     let _guard = HostFsGuard::enter();
     let deadline = if timeout_us.is_null() {
         None
@@ -324,7 +324,7 @@ struct GuestThreadBootstrap {
     guest_tls_base: usize,
 }
 
-extern "C" fn guest_pthread_trampoline(ctx_ptr: *mut std::ffi::c_void) -> *mut std::ffi::c_void {
+pub extern "C" fn guest_pthread_trampoline(ctx_ptr: *mut std::ffi::c_void) -> *mut std::ffi::c_void {
     unsafe {
         let ctx = Box::from_raw(ctx_ptr as *mut GuestThreadBootstrap);
         activate_guest_fs(ctx.guest_tls_base);
@@ -332,7 +332,7 @@ extern "C" fn guest_pthread_trampoline(ctx_ptr: *mut std::ffi::c_void) -> *mut s
     }
 }
 
-extern "C" fn sce_pthread_create(
+pub extern "C" fn sce_pthread_create(
     thread: *mut libc::pthread_t,
     _attr: *const std::ffi::c_void,
     start_routine: extern "C" fn(*mut std::ffi::c_void) -> *mut std::ffi::c_void,
@@ -373,76 +373,76 @@ extern "C" fn sce_pthread_create(
     }
 }
 
-extern "C" fn sce_pthread_join(thread: libc::pthread_t, value_ptr: *mut *mut std::ffi::c_void) -> i32 {
+pub extern "C" fn sce_pthread_join(thread: libc::pthread_t, value_ptr: *mut *mut std::ffi::c_void) -> i32 {
     let _guard = HostFsGuard::enter();
     unsafe { libc::pthread_join(thread, value_ptr) }
 }
 
-extern "C" fn sce_pthread_mutex_init(mutex: *mut libc::pthread_mutex_t, _attr: *const std::ffi::c_void) -> i32 {
+pub extern "C" fn sce_pthread_mutex_init(mutex: *mut libc::pthread_mutex_t, _attr: *const std::ffi::c_void) -> i32 {
     let _guard = HostFsGuard::enter();
     unsafe { libc::pthread_mutex_init(mutex, ptr::null()) }
 }
 
-extern "C" fn sce_pthread_mutex_lock(mutex: *mut libc::pthread_mutex_t) -> i32 {
+pub extern "C" fn sce_pthread_mutex_lock(mutex: *mut libc::pthread_mutex_t) -> i32 {
     let _guard = HostFsGuard::enter();
     unsafe { libc::pthread_mutex_lock(mutex) }
 }
 
-extern "C" fn sce_pthread_mutex_unlock(mutex: *mut libc::pthread_mutex_t) -> i32 {
+pub extern "C" fn sce_pthread_mutex_unlock(mutex: *mut libc::pthread_mutex_t) -> i32 {
     let _guard = HostFsGuard::enter();
     unsafe { libc::pthread_mutex_unlock(mutex) }
 }
 
-extern "C" fn sce_pthread_cond_init(cond: *mut libc::pthread_cond_t, _attr: *const std::ffi::c_void) -> i32 {
+pub extern "C" fn sce_pthread_cond_init(cond: *mut libc::pthread_cond_t, _attr: *const std::ffi::c_void) -> i32 {
     let _guard = HostFsGuard::enter();
     unsafe { libc::pthread_cond_init(cond, ptr::null()) }
 }
 
-extern "C" fn sce_pthread_cond_destroy(cond: *mut libc::pthread_cond_t) -> i32 {
+pub extern "C" fn sce_pthread_cond_destroy(cond: *mut libc::pthread_cond_t) -> i32 {
     let _guard = HostFsGuard::enter();
     unsafe { libc::pthread_cond_destroy(cond) }
 }
 
-extern "C" fn sce_pthread_cond_wait(cond: *mut libc::pthread_cond_t, mutex: *mut libc::pthread_mutex_t) -> i32 {
+pub extern "C" fn sce_pthread_cond_wait(cond: *mut libc::pthread_cond_t, mutex: *mut libc::pthread_mutex_t) -> i32 {
     let _guard = HostFsGuard::enter();
     unsafe { libc::pthread_cond_wait(cond, mutex) }
 }
 
-extern "C" fn sce_pthread_cond_signal(cond: *mut libc::pthread_cond_t) -> i32 {
+pub extern "C" fn sce_pthread_cond_signal(cond: *mut libc::pthread_cond_t) -> i32 {
     let _guard = HostFsGuard::enter();
     unsafe { libc::pthread_cond_signal(cond) }
 }
 
-extern "C" fn sce_pthread_cond_broadcast(cond: *mut libc::pthread_cond_t) -> i32 {
+pub extern "C" fn sce_pthread_cond_broadcast(cond: *mut libc::pthread_cond_t) -> i32 {
     let _guard = HostFsGuard::enter();
     unsafe { libc::pthread_cond_broadcast(cond) }
 }
-extern "C" fn sce_pthread_rwlock_init(rwlock: *mut libc::pthread_rwlock_t, _attr: *const std::ffi::c_void) -> i32 {
+pub extern "C" fn sce_pthread_rwlock_init(rwlock: *mut libc::pthread_rwlock_t, _attr: *const std::ffi::c_void) -> i32 {
     let _guard = HostFsGuard::enter();
     unsafe { libc::pthread_rwlock_init(rwlock, ptr::null()) }
 }
 
-extern "C" fn sce_pthread_rwlock_destroy(rwlock: *mut libc::pthread_rwlock_t) -> i32 {
+pub extern "C" fn sce_pthread_rwlock_destroy(rwlock: *mut libc::pthread_rwlock_t) -> i32 {
     let _guard = HostFsGuard::enter();
     unsafe { libc::pthread_rwlock_destroy(rwlock) }
 }
 
-extern "C" fn sce_pthread_rwlock_rdlock(rwlock: *mut libc::pthread_rwlock_t) -> i32 {
+pub extern "C" fn sce_pthread_rwlock_rdlock(rwlock: *mut libc::pthread_rwlock_t) -> i32 {
     let _guard = HostFsGuard::enter();
     unsafe { libc::pthread_rwlock_rdlock(rwlock) }
 }
 
-extern "C" fn sce_pthread_rwlock_wrlock(rwlock: *mut libc::pthread_rwlock_t) -> i32 {
+pub extern "C" fn sce_pthread_rwlock_wrlock(rwlock: *mut libc::pthread_rwlock_t) -> i32 {
     let _guard = HostFsGuard::enter();
     unsafe { libc::pthread_rwlock_wrlock(rwlock) }
 }
 
-extern "C" fn sce_pthread_rwlock_unlock(rwlock: *mut libc::pthread_rwlock_t) -> i32 {
+pub extern "C" fn sce_pthread_rwlock_unlock(rwlock: *mut libc::pthread_rwlock_t) -> i32 {
     let _guard = HostFsGuard::enter();
     unsafe { libc::pthread_rwlock_unlock(rwlock) }
 }
 
-extern "C" fn sce_pthread_key_create(
+pub extern "C" fn sce_pthread_key_create(
     key: *mut libc::pthread_key_t,
     destructor: Option<unsafe extern "C" fn(*mut std::ffi::c_void)>,
 ) -> i32 {
@@ -450,17 +450,17 @@ extern "C" fn sce_pthread_key_create(
     unsafe { libc::pthread_key_create(key, destructor) }
 }
 
-extern "C" fn sce_pthread_key_delete(key: libc::pthread_key_t) -> i32 {
+pub extern "C" fn sce_pthread_key_delete(key: libc::pthread_key_t) -> i32 {
     let _guard = HostFsGuard::enter();
     unsafe { libc::pthread_key_delete(key) }
 }
 
-extern "C" fn sce_pthread_getspecific(key: libc::pthread_key_t) -> *mut std::ffi::c_void {
+pub extern "C" fn sce_pthread_getspecific(key: libc::pthread_key_t) -> *mut std::ffi::c_void {
     let _guard = HostFsGuard::enter();
     unsafe { libc::pthread_getspecific(key) }
 }
 
-extern "C" fn sce_pthread_setspecific(key: libc::pthread_key_t, value: *const std::ffi::c_void) -> i32 {
+pub extern "C" fn sce_pthread_setspecific(key: libc::pthread_key_t, value: *const std::ffi::c_void) -> i32 {
     let _guard = HostFsGuard::enter();
     unsafe { libc::pthread_setspecific(key, value) }
 }
@@ -496,16 +496,16 @@ mod win_lk {
     }
     pub extern "C" fn sce_kernel_lseek(_fd: i32, _off: i64, _w: i32) -> i64 { -1 }
     pub extern "C" fn sce_kernel_close(_fd: i32) -> i32 { 0 }
-    pub extern "C" fn sce_kernel_create_eflag(ef: *mut usize, _n: *const c_char, _a: u32, init: u64, _p: *const c_void) -> i32 {
+    pub extern "C" fn sce_kernel_create_event_flag(ef: *mut usize, _n: *const c_char, _a: u32, init: u64, _p: *const c_void) -> i32 {
         if !ef.is_null() { unsafe { *ef = Box::into_raw(Box::new(std::sync::Mutex::new(init))) as usize; } } 0
     }
-    pub extern "C" fn sce_kernel_set_eflag(ef: usize, pat: u64) -> i32 {
+    pub extern "C" fn sce_kernel_set_event_flag(ef: usize, pat: u64) -> i32 {
         if ef != 0 { if let Ok(mut g) = unsafe { &*(ef as *const std::sync::Mutex<u64>) }.lock() { *g |= pat; } } 0
     }
-    pub extern "C" fn sce_kernel_clear_eflag(ef: usize, pat: u64) -> i32 {
+    pub extern "C" fn sce_kernel_clear_event_flag(ef: usize, pat: u64) -> i32 {
         if ef != 0 { if let Ok(mut g) = unsafe { &*(ef as *const std::sync::Mutex<u64>) }.lock() { *g &= pat; } } 0
     }
-    pub extern "C" fn sce_kernel_wait_eflag(ef: usize, pat: u64, mode: u32, res: *mut u64, _to: *mut u32) -> i32 {
+    pub extern "C" fn sce_kernel_wait_event_flag(ef: usize, pat: u64, mode: u32, res: *mut u64, _to: *mut u32) -> i32 {
         if ef == 0 { return -1; }
         let m = unsafe { &*(ef as *const std::sync::Mutex<u64>) };
         loop {
@@ -520,7 +520,7 @@ mod win_lk {
             std::thread::yield_now();
         }
     }
-    pub extern "C" fn sce_kernel_poll_eflag(ef: usize, pat: u64, mode: u32, res: *mut u64) -> i32 {
+    pub extern "C" fn sce_kernel_poll_event_flag(ef: usize, pat: u64, mode: u32, res: *mut u64) -> i32 {
         if ef == 0 { return -1; }
         let m = unsafe { &*(ef as *const std::sync::Mutex<u64>) };
         if let Ok(g) = m.lock() {
@@ -529,7 +529,7 @@ mod win_lk {
         }
         -2147352571
     }
-    pub extern "C" fn sce_kernel_delete_eflag(ef: usize) -> i32 {
+    pub extern "C" fn sce_kernel_delete_event_flag(ef: usize) -> i32 {
         if ef != 0 { unsafe { drop(Box::from_raw(ef as *mut std::sync::Mutex<u64>)); } } 0
     }
     pub extern "C" fn sce_kernel_create_sema(s: *mut usize, _n: *const c_char, _a: u32, init: i32, _m: i32, _p: *const c_void) -> i32 {

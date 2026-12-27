@@ -122,7 +122,7 @@ extern "C" fn cxx_operator_delete_sized(_ptr: *mut std::ffi::c_void, _size: usiz
 extern "C" fn cxx_pure_virtual() -> ! {
     let _guard = HostFsGuard::enter();
     eprintln!("[C++ ABI] Pure virtual function called (__cxa_pure_virtual)!");
-    unsafe { std::process::exit(1) }
+    std::process::exit(1)
 }
 
 extern "C" fn cxx_atexit(_func: usize, _arg: usize, _dso_handle: usize) -> i32 {
@@ -173,7 +173,7 @@ extern "C" fn cxx_throw(thrown_obj: *mut std::ffi::c_void, tinfo: usize, _dest: 
         "[C++ ABI] Uncaught C++ exception thrown (obj={:#x}, typeinfo={:#x})",
         thrown_obj as usize, tinfo
     );
-    unsafe { std::process::exit(1) }
+    std::process::exit(1)
 }
 
 extern "C" fn cxx_begin_catch(unwind_arg: *mut std::ffi::c_void) -> *mut std::ffi::c_void {

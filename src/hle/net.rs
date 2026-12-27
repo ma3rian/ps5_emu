@@ -37,18 +37,18 @@ fn to_host_sockaddr(addr: *const SceNetSockaddrIn) -> Option<libc::sockaddr_in> 
     }
 }
 
-extern "C" fn sce_net_init() -> i32 {
+pub extern "C" fn sce_net_init() -> i32 {
     let _guard = HostFsGuard::enter();
     println!("[libSceNet] sceNetInit() -> OK");
     0
 }
 
-extern "C" fn sce_net_term() -> i32 {
+pub extern "C" fn sce_net_term() -> i32 {
     let _guard = HostFsGuard::enter();
     0
 }
 
-extern "C" fn sce_net_pool_create(
+pub extern "C" fn sce_net_pool_create(
     _name: *const std::os::raw::c_char,
     size: i32,
     _flags: i32,
@@ -58,11 +58,11 @@ extern "C" fn sce_net_pool_create(
     1
 }
 
-extern "C" fn sce_net_pool_destroy(_memid: i32) -> i32 {
+pub extern "C" fn sce_net_pool_destroy(_memid: i32) -> i32 {
     0
 }
 
-extern "C" fn sce_net_socket(
+pub extern "C" fn sce_net_socket(
     _name: *const std::os::raw::c_char,
     domain: i32,
     sock_type: i32,
@@ -87,7 +87,7 @@ extern "C" fn sce_net_socket(
     sce_id
 }
 
-extern "C" fn sce_net_connect(
+pub extern "C" fn sce_net_connect(
     s: i32,
     addr: *const SceNetSockaddrIn,
     _addrlen: u32,
@@ -110,7 +110,7 @@ extern "C" fn sce_net_connect(
     if res < 0 { -2143223747 } else { 0 }
 }
 
-extern "C" fn sce_net_bind(
+pub extern "C" fn sce_net_bind(
     s: i32,
     addr: *const SceNetSockaddrIn,
     _addrlen: u32,
@@ -133,7 +133,7 @@ extern "C" fn sce_net_bind(
     if res < 0 { -2143223760 } else { 0 }
 }
 
-extern "C" fn sce_net_listen(s: i32, backlog: i32) -> i32 {
+pub extern "C" fn sce_net_listen(s: i32, backlog: i32) -> i32 {
     let _guard = HostFsGuard::enter();
     let fd = sockets().lock().ok().and_then(|m| m.get(&s).copied()).unwrap_or(-1);
     if fd < 0 {
@@ -143,7 +143,7 @@ extern "C" fn sce_net_listen(s: i32, backlog: i32) -> i32 {
     if res < 0 { -2143223786 } else { 0 }
 }
 
-extern "C" fn sce_net_accept(
+pub extern "C" fn sce_net_accept(
     s: i32,
     addr: *mut SceNetSockaddrIn,
     addrlen: *mut u32,
@@ -185,7 +185,7 @@ extern "C" fn sce_net_accept(
     sce_id
 }
 
-extern "C" fn sce_net_send(
+pub extern "C" fn sce_net_send(
     s: i32,
     buf: *const u8,
     len: usize,
@@ -200,7 +200,7 @@ extern "C" fn sce_net_send(
     if n < 0 { -2143223773 } else { n as i32 }
 }
 
-extern "C" fn sce_net_recv(
+pub extern "C" fn sce_net_recv(
     s: i32,
     buf: *mut u8,
     len: usize,
@@ -215,7 +215,7 @@ extern "C" fn sce_net_recv(
     if n < 0 { -2143223773 } else { n as i32 }
 }
 
-extern "C" fn sce_net_socket_close(s: i32) -> i32 {
+pub extern "C" fn sce_net_socket_close(s: i32) -> i32 {
     let _guard = HostFsGuard::enter();
     if let Ok(mut map) = sockets().lock() {
         if let Some(fd) = map.remove(&s) {
@@ -227,13 +227,13 @@ extern "C" fn sce_net_socket_close(s: i32) -> i32 {
     0
 }
 
-extern "C" fn sce_net_ctl_init() -> i32 {
+pub extern "C" fn sce_net_ctl_init() -> i32 {
     0
 }
 
-extern "C" fn sce_net_ctl_term() {}
+pub extern "C" fn sce_net_ctl_term() {}
 
-extern "C" fn sce_net_ctl_get_state(state_out: *mut i32) -> i32 {
+pub extern "C" fn sce_net_ctl_get_state(state_out: *mut i32) -> i32 {
     if !state_out.is_null() {
         unsafe {
             // 3 = SCE_NET_CTL_STATE_IPOBTAINED (Online)
@@ -271,6 +271,16 @@ extern "C" fn sce_net_send(_s: i32, _buf: usize, _len: usize, _flags: i32) -> is
 extern "C" fn sce_net_recv(_s: i32, _buf: usize, _len: usize, _flags: i32) -> isize { -1 }
 #[cfg(target_os = "windows")]
 extern "C" fn sce_net_socket_close(_s: i32) -> i32 { 0 }
+
+#[cfg(target_os = "windows")]
+extern "C" fn sce_net_ctl_init() -> i32 { 0 }
+#[cfg(target_os = "windows")]
+extern "C" fn sce_net_ctl_term() {}
+#[cfg(target_os = "windows")]
+extern "C" fn sce_net_ctl_get_state(state_out: *mut i32) -> i32 {
+    if !state_out.is_null() { unsafe { *state_out = 3; } }
+    0
+}
 
 pub fn register_by_name(handlers: &mut HashMap<&'static str, usize>) {
     handlers.insert("sceNetInit", sce_net_init as *const () as usize);
