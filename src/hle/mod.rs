@@ -120,9 +120,7 @@ extern "C" fn sce_kernel_debug_out_text(_channel: i32, text: *const std::os::raw
 
 extern "C" fn sce_kernel_usleep(microseconds: u32) -> i32 {
     let _guard = HostFsGuard::enter();
-    unsafe {
-        std::thread::sleep(std::time::Duration::from_micros(microseconds as u64));
-    }
+    std::thread::sleep(std::time::Duration::from_micros(microseconds as u64));
     0
 }
 

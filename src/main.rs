@@ -24,8 +24,10 @@ const GUEST_STACK_SIZE: usize = 0x20_0000;
 const GUEST_TLS_ADDR: usize = 0x0000_0009_1000_0000;
 const GUEST_TLS_SIZE: usize = 0x1_0000;
 const GUEST_DEMO_FB_ADDR: usize = 0x0000_0010_0000_0000;
+#[allow(dead_code)]
 const RECENT_LIST_PATH: &str = "./save_data/recent_titles.txt";
 
+#[allow(dead_code)]
 fn load_recent_titles() -> Vec<String> {
     fs::read_to_string(RECENT_LIST_PATH)
         .unwrap_or_default()
